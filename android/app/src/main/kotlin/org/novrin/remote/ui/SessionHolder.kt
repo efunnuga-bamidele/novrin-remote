@@ -1,18 +1,17 @@
 package org.novrin.remote.ui
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import org.novrin.remote.RemoteApp
+import org.novrin.remote.Parts
 import org.novrin.remote.model.Session
 
 /** The one [Session] of the window. It stays when Android builds the screen again. Only for the main thread. */
-class SessionHolder(app: Application) : AndroidViewModel(app) {
+class SessionHolder : ViewModel() {
     private val now = MutableStateFlow<Session?>(null)
     /** Null until it is made. */
     val session: StateFlow<Session?> = now.asStateFlow()
@@ -22,22 +21,22 @@ class SessionHolder(app: Application) : AndroidViewModel(app) {
     private var stopped = false
 
     /** Begins to connect, unless the session with [id] is here already. */
-    fun enter(id: String, maxSide: Int) {
+    fun enter(id: String, maxSide: Int, parts: suspend () -> Parts) {
         if (this.id == id) return
         leave()
         this.id = id
         making = viewModelScope.launch {
-            val made = getApplication<RemoteApp>().parts().session(id, maxSide)
+            val made = parts().session(id, maxSide)
             if (stopped) made.pause()
             now.value = made
         }
     }
 
     /** A new try after the end of the last one. */
-    fun again(maxSide: Int) {
+    fun again(maxSide: Int, parts: suspend () -> Parts) {
         val id = id ?: return
         leave()
-        enter(id, maxSide)
+        enter(id, maxSide, parts)
     }
 
     fun leave() {

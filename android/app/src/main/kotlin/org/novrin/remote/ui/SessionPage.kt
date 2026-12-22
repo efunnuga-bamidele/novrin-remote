@@ -17,6 +17,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.novrin.remote.RemoteApp
 import org.novrin.remote.core.MouseButton
 import org.novrin.remote.core.Problem
 import org.novrin.remote.data.Computer
@@ -32,6 +33,7 @@ import org.novrin.remote.model.bitmap
 fun SessionPage(id: String, computer: Computer?, wake: Waked?, remote: RemoteActions, close: () -> Unit) {
     val activity = LocalActivity.current as ComponentActivity
     val holder = remember(activity) { ViewModelProvider(activity)[SessionHolder::class.java] }
+    val parts = (activity.application as RemoteApp)::parts
     val longest = LocalView.current.resources.displayMetrics.run { maxOf(widthPixels, heightPixels) }
     DisposableEffect(holder, id) {
         val watch = LifecycleEventObserver { _, event ->
@@ -39,7 +41,7 @@ fun SessionPage(id: String, computer: Computer?, wake: Waked?, remote: RemoteAct
         }
         // First of all it hears whether the window is started
         activity.lifecycle.addObserver(watch)
-        holder.enter(id, Sight.side(longest, 1f))
+        holder.enter(id, Sight.side(longest, 1f), parts)
         onDispose {
             activity.lifecycle.removeObserver(watch)
             if (!activity.isChangingConfigurations) holder.leave()
@@ -58,7 +60,7 @@ fun SessionPage(id: String, computer: Computer?, wake: Waked?, remote: RemoteAct
         val hands = remember { SessionHands(session) { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } }
         val actions = SessionActions(
             hands, close,
-            again = { if (wake?.isGoing == false) remote.closeWake(id); holder.again(Sight.side(longest, 1f)) },
+            again = { if (wake?.isGoing == false) remote.closeWake(id); holder.again(Sight.side(longest, 1f), parts) },
             takeOver = { session?.takeOver() }, tryAgain = { session?.look() }, noticed = { session?.noticed() }, focusLost = { session?.focusLost() },
             zoomed = { zoom -> Sight.side(longest, zoom).let { if (it != state?.view?.maxSide) session?.look(maxSide = it) } },
         )
