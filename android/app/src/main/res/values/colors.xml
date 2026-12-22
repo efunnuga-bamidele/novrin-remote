@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The window behind Compose: the backdrop's darkest stop. -->
+    <color name="novrin_window">#210413</color>
+</resources>

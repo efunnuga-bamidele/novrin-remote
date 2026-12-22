@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A screen with a mouse pointer, inside the adaptive icon's safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M33,34H75A4,4 0 0 1 79,38V62A4,4 0 0 1 75,66H33A4,4 0 0 1 29,62V38A4,4 0 0 1 33,34ZM54,66V76M43,76H65" />
+    <path android:fillColor="#FFFF9CCB" android:pathData="M48,40V60L53,55.5L56,62L59.5,60.4L56.5,54H63Z" />
+</vector>

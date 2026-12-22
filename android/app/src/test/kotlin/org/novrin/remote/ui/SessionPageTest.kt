@@ -1,0 +1,255 @@
+package org.novrin.remote.ui
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.text.InputType
+import android.view.KeyEvent
+import android.view.View as AndroidView
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.core.view.children
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.concurrent.FutureTask
+import kotlin.concurrent.thread
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.novrin.remote.MainActivity
+import org.novrin.remote.Parts
+import org.novrin.remote.RemoteApp
+import org.novrin.remote.core.Problem
+import org.novrin.remote.model.Phase
+import org.novrin.remote.model.Session
+import org.novrin.remote.model.computers
+import org.novrin.remote.model.pair
+import org.novrin.remote.net.FakeHost
+import org.novrin.remote.net.HandClock
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/** The real app, with keys that Robolectric has. */
+class SoftApp : RemoteApp() {
+    val computers by lazy { computers(File(noBackupFilesDir, "computers"), HandClock()) }
+    override fun makeParts() = Parts(computers)
+}
+
+/** The picture screen in the real app, against a host. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w390dp-h844dp-xhdpi", application = SoftApp::class)
+class SessionPageTest {
+    @get:Rule val rule = createEmptyComposeRule()
+    private val host = FakeHost()
+    private lateinit var screen: ActivityScenario<MainActivity>
+
+    @Before fun open(): Unit {
+        runBlocking(Dispatchers.Default) { pair((RuntimeEnvironment.getApplication() as SoftApp).computers, host) }
+        screen = ActivityScenario.launch(MainActivity::class.java)
+        rule.waitUntil(5_000) { sees("Connect") }
+    }
+    @After fun close() { screen.close(); host.close() }
+
+    private fun sees(text: String) = rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+    private fun click(text: String) { rule.onNode((hasText(text) or hasContentDescription(text)) and hasClickAction()).performClick(); rule.waitForIdle() }
+    private fun session(): Session? { var s: Session? = null; screen.onActivity { s = ViewModelProvider(it)[SessionHolder::class.java].session.value }; return s }
+    private fun phase(what: (Phase?) -> Boolean) = rule.waitUntil(5_000) { what(session()?.state?.value?.phase) }
+    private val JsonObject?.t get() = this?.get("t")?.jsonPrimitive?.content
+    private fun FakeHost.Viewer.until(t: String): JsonObject { while (true) { val o = read() ?: kotlin.error("hung up before $t"); if (o.t == t) return o } }
+
+    private fun picture() = ByteArrayOutputStream().also { Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+
+    /** What the host waits for, while the window goes on. */
+    private fun <T> soon(what: () -> T): T {
+        val task = FutureTask(what).also { thread(isDaemon = true) { it.run() } }
+        rule.waitUntil(10_000) { rule.runOnIdle {}; task.isDone }
+        return task.get()
+    }
+    private fun FakeHost.Viewer.awaits(t: String) = soon { until(t) }
+    private fun connect() { click("Connect to Desk"); rule.waitUntil(5_000) { session() != null } }
+    private fun connected(): FakeHost.Viewer {
+        connect()
+        val viewer = soon { host.next() }
+        soon { viewer.welcome() }
+        assertEquals("view", soon { viewer.read() }.t)
+        phase { it == Phase.Open }
+        return viewer
+    }
+    private fun FakeHost.Viewer.sendsPicture(number: Int = 1) {
+        val before = session()!!.picture.value
+        picture(number, picture(), 320, 180)
+        rule.waitUntil(5_000) { session()!!.picture.value !== before }
+        rule.waitForIdle()
+    }
+
+    @Test fun `it shows the picture, says so to the host, and a finger controls`(): Unit {
+        val viewer = connected()
+        viewer.sendsPicture()
+        rule.onNodeWithContentDescription("The screen of Desk").assertExists()
+        assertEquals("1", viewer.awaits("seen")["number"]!!.jsonPrimitive.content)
+        viewer.sendsPicture(2)
+        assertEquals("2", viewer.awaits("seen")["number"]!!.jsonPrimitive.content)
+        rule.onNodeWithContentDescription("The screen of Desk").performTouchInput { click(center) }
+        rule.waitForIdle()
+        assertEquals("true", viewer.awaits("button")["down"]!!.jsonPrimitive.content)
+        assertEquals("false", viewer.awaits("button")["down"]!!.jsonPrimitive.content)
+        screen.onActivity { assertTrue(it.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0 || keeps(it.window.decorView)) }
+    }
+    private fun keeps(v: android.view.View): Boolean = v.keepScreenOn || (v is android.view.ViewGroup && (0 until v.childCount).any { keeps(v.getChildAt(it)) })
+
+    private fun AndroidView.compose(): AndroidView? = if (this is ViewRootForTest) this else (this as? ViewGroup)?.children?.firstNotNullOfOrNull { it.compose() }
+    private fun <T> onView(what: (AndroidView) -> T): T { var t: T? = null; screen.onActivity { t = what(it.window.decorView.compose()!!) }; rule.waitForIdle(); return t!! }
+    private fun real(scan: Int, code: Int) = listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).map { a -> onView { it.dispatchKeyEvent(KeyEvent(0, 0, a, code, 0, 0, 1, scan)) } }
+    /** The next key that the computer hears of. */
+    private fun FakeHost.Viewer.key() = awaits("key").let { (if (it["down"]!!.jsonPrimitive.content == "true") "+" else "-") + it["key"]!!.jsonPrimitive.content }
+
+    @Test fun `a real keyboard types without the soft one, and Back stays here`(): Unit {
+        val viewer = connected()
+        assertEquals(listOf(true, true), real(30, KeyEvent.KEYCODE_A))
+        assertEquals(listOf("+KeyA", "-KeyA"), List(2) { viewer.key() })
+        assertEquals("a Tab does not walk through the buttons", listOf(true, true), real(15, KeyEvent.KEYCODE_TAB))
+        assertEquals(listOf("+Tab", "-Tab"), List(2) { viewer.key() })
+        real(158, KeyEvent.KEYCODE_BACK); real(48, KeyEvent.KEYCODE_B)
+        assertEquals("nothing of Back", "+KeyB", viewer.key())
+    }
+
+    @Test fun `the soft keyboard gives whole words, and a modifier of the row waits for one letter`(): Unit {
+        val viewer = connected()
+        assertNull("not open yet", onView { Result.success(it.onCreateInputConnection(EditorInfo())) }.getOrNull())
+        click("Keyboard")
+        val about = EditorInfo()
+        val soft = onView { it.onCreateInputConnection(about) }
+        assertTrue(about.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+        onView { soft.setComposingText("hé", 1); soft.setComposingText("héllo", 1); soft.commitText("héllo 👋", 1) }
+        assertEquals("héllo 👋", viewer.awaits("text")["text"]!!.jsonPrimitive.content)
+        click("Ctrl")
+        rule.onNodeWithContentDescription("Ctrl").assertIsOn()
+        onView { soft.commitText("c", 1) }
+        assertEquals(listOf("+ControlLeft", "+KeyC", "-KeyC", "-ControlLeft"), List(4) { viewer.key() })
+        rule.onNodeWithContentDescription("Ctrl").assertIsOff()
+        onView { soft.deleteSurroundingText(1, 0) }
+        assertEquals(listOf("+Backspace", "-Backspace"), List(2) { viewer.key() })
+        onView { soft.setComposingText("end", 1) }
+        click("Hide keyboard")
+        assertEquals("a word is not lost with the keyboard", "end", viewer.awaits("text")["text"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun `no modifier waits after a stop or without control`(): Unit {
+        val viewer = connected()
+        click("Ctrl"); rule.onNodeWithContentDescription("Ctrl").assertIsOn()
+        screen.moveToState(Lifecycle.State.CREATED); screen.moveToState(Lifecycle.State.RESUMED)
+        rule.waitUntil(5_000) { session()!!.state.value.mayControl }
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Ctrl").assertIsOff()
+        click("Ctrl")
+        viewer.say("""{"t":"state","state":"open","input":false}""")
+        rule.waitUntil(5_000) { !session()!!.state.value.input }
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Ctrl").assertIsOff().assertIsNotEnabled()
+        viewer.say("""{"t":"rights","rights":["see"]}""")
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Ctrl").fetchSemanticsNodes().isEmpty() }
+        assertFalse(sees("Keyboard"))
+    }
+
+    @Test fun `leaving the page says bye`(): Unit {
+        val viewer = connected()
+        click("Disconnect")
+        viewer.awaits("bye")
+        assertNull(session())
+        assertTrue(sees("My computers"))
+    }
+
+    @Test fun `closing the window says bye`(): Unit {
+        val viewer = connected()
+        screen.moveToState(Lifecycle.State.DESTROYED)
+        viewer.awaits("bye")
+    }
+
+    @Test fun `stopping lets go of what is held and pauses, starting goes on`(): Unit {
+        val viewer = connected()
+        viewer.sendsPicture()
+        val at = rule.onNodeWithContentDescription("The screen of Desk")
+        // On a phone the touchpad is on: a long press holds the button
+        at.performTouchInput { down(center); advanceEventTime(Fingers.HOLD_MS + 50) }
+        rule.mainClock.advanceTimeBy(Fingers.HOLD_MS + 50)
+        rule.waitForIdle()
+        assertEquals("true", viewer.awaits("button")["down"]!!.jsonPrimitive.content)
+        screen.moveToState(Lifecycle.State.CREATED)
+        assertEquals("false", viewer.awaits("button")["down"]!!.jsonPrimitive.content)
+        viewer.awaits("pause")
+        screen.moveToState(Lifecycle.State.RESUMED)
+        viewer.awaits("view")
+        assertEquals("one to pair, one session", 2, host.knocks.get())
+    }
+
+    @Test fun `a session made while the app is stopped is paused`(): Unit {
+        lateinit var holder: SessionHolder
+        screen.onActivity { holder = ViewModelProvider(it)[SessionHolder::class.java] }
+        screen.moveToState(Lifecycle.State.CREATED)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        holder.stopped()
+        holder.enter(host.fingerprint, 1600, (RuntimeEnvironment.getApplication() as SoftApp)::parts)
+        rule.waitUntil(5_000) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); holder.session.value?.state?.value?.paused == true }
+        holder.started()
+        rule.waitUntil(5_000) { holder.session.value?.state?.value?.paused == false }
+        holder.leave()
+    }
+
+    @Test fun `building the screen again keeps the one session`(): Unit {
+        val viewer = connected()
+        val before = session()
+        screen.recreate()
+        rule.waitForIdle()
+        assertSame(before, session())
+        assertEquals(Phase.Open, before!!.state.value.phase)
+        assertTrue(sees("Waiting for the picture"))
+        assertEquals("one to pair, one session", 2, host.knocks.get())
+        viewer.sendsPicture()
+        rule.onNodeWithContentDescription("The screen of Desk").assertExists()
+    }
+
+    @Test fun `connect again is a new session, and a forgotten device has only the way back`(): Unit {
+        val viewer = connected()
+        val first = session()
+        viewer.say("""{"t":"bye","reason":"stopped"}"""); viewer.hangUp()
+        phase { it is Phase.Ended }
+        rule.waitForIdle()
+        assertTrue(sees("Not connected")); assertTrue(sees("Wake"))
+        click("Connect again")
+        rule.waitUntil(5_000) { session().let { it != null && it !== first } }
+        val second = soon { host.next() }
+        soon { second.read() }; second.error("unauthorized"); second.hangUp()
+        phase { it == Phase.Ended(Problem.Unauthorized.words) }
+        assertNotSame(first, session())
+        rule.waitForIdle()
+        assertTrue(sees(Problem.Unauthorized.words)); assertFalse(sees("Connect again")); assertFalse(sees("Wake"))
+        click("Back to my computers")
+        assertTrue(sees("My computers"))
+    }
+
+    @Test fun `another device loses its place only after a yes`(): Unit {
+        connect()
+        val viewer = soon { host.next() }
+        soon { viewer.read() }; viewer.error("busy")
+        phase { it == Phase.Busy }
+        rule.waitForIdle()
+        assertTrue(sees("Desk is busy"))
+        assertEquals(2, host.knocks.get())
+        click("Take over")
+        phase { it != Phase.Busy }
+    }
+}

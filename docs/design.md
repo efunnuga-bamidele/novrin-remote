@@ -113,7 +113,7 @@ The waker speaks this same protocol with the same pairing, answers `welcome` wit
 
 **My computers**: each with its state in words ("Ready", "Asleep or off", "Not reached"), Connect, Wake, rename, forget; add by link, QR code or address and code.
 **Session**: the picture, fitted or real size, choice of screen, view only, special keys (Ctrl, Alt, Win/Command, Esc, Tab, arrows, F keys, Ctrl+Alt+Del where possible), send clipboard, lock, and always Disconnect. When the line breaks: grey picture, "Connecting again…", up to 60 s.
-Android: one finger moves the pointer (touchpad) or touches directly (a switch), tap = click, two-finger tap = right click, two fingers scroll, pinch zooms, long press drags; a row of special keys above the keyboard.
+Android: one finger moves the pointer (touchpad) or touches directly (a switch). Tap = click, two-finger tap = right click. Touching directly, a long press is a right click too and moving drags; on the touchpad a long press holds the button and drags. Two fingers scroll, or move the picture when it is zoomed; pinch zooms. A row of special keys above the keyboard.
 **This computer** (hosts): the switch, code and QR code, devices with their rights, who is connected now, past connections, what is still missing (permissions).
 Look and words as in Novrin Home (`../novrin-home/docs/design.md`); palette pink: main `#C0286F`, deep `#7C1650`, dark `#35071F`, bright `#FF9CCB`.
 
