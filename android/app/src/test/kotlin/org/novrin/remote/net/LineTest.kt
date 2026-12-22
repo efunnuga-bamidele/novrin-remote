@@ -217,11 +217,15 @@ class LineTest {
         line.close()
     }
 
-    @Test fun `only what was written before the host spoke counts as heard`(): Unit = test {
+    @Test fun `only what a ping was answered after counts as heard`(): Unit = test {
         val (line, viewer) = opened()
         for (message in listOf(Say.pause(), Say.key("KeyA", true), Say.key("KeyA", false)) + Say.text("a")) { line.send(message); assertEquals(message, viewer.read()) }
+        viewer.say("""{"t":"ping","n":1}""")
+        viewer.say("""{"t":"pong","n":99}""")
+        viewer.error("busy")
+        line.receive()
         assertEquals(0, line.heard.value)
-        viewer.say("""{"t":"pong","n":1}""")
+        viewer.answers()
         awaitTrue("the pong") { line.heard.value == 2L }
         line.close()
     }

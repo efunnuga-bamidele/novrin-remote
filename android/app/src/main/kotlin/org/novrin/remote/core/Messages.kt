@@ -44,7 +44,7 @@ sealed interface FromHost {
     data object Woken : FromHost
     data object Remembered : FromHost
     data class Ping(val n: Long) : FromHost
-    data object Pong : FromHost
+    data class Pong(val n: Long) : FromHost
 
     enum class Why(val words: String) {
         Off("Novrin Remote was switched off on the computer."),
@@ -70,7 +70,7 @@ sealed interface FromHost {
             "woken" -> Woken
             "remembered" -> Remembered
             "ping" -> o.whole("n")?.let(::Ping)
-            "pong" -> Pong
+            "pong" -> o.whole("n")?.let(::Pong)
             else -> null
         }
 

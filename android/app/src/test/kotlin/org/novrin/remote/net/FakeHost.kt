@@ -92,6 +92,15 @@ class FakeHost(private val certificate: HeldCertificate = certificate(), port: I
             }
         }
 
+        /** Answers the pings that [read] went past, and the one that comes next or is sent because of that. */
+        fun answers() {
+            pings.lastOrNull()?.let { say("""{"t":"pong","n":$it}""") }
+            pings.clear()
+            val o = generateSequence { readAny() }.first { it.t != "pong" }
+            check(o.t == "ping") { o }
+            say("""{"t":"pong","n":${o.n}}""")
+        }
+
         fun readAny(): JsonObject? = try {
             check(from.readByte().toInt() == 1) { "a viewer sends only JSON" }
             Json.parseToJsonElement(ByteArray(from.readInt()).also(from::readFully).decodeToString()).jsonObject

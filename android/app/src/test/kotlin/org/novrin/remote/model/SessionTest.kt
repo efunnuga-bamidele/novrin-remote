@@ -265,7 +265,10 @@ class SessionTest {
         val viewer = opened()
         session.text("all")
         viewer.reads(Say.text("all").single())
-        viewer.say(pong)
+        viewer.answers()
+        until { !it.textLost }
+        viewer.error("busy")
+        until { it.notice != null }
         viewer.hangUp()
         assertFalse(until { it.phase == Phase.Again }.textLost)
         session.key("Enter", true)
@@ -278,7 +281,7 @@ class SessionTest {
         viewer.reads(Say.clipboard("one"))
         Thread.sleep(100)
         assertNull(session.state.value.news)
-        viewer.say(pong)
+        viewer.answers()
         until { it.news == "Your clipboard was sent to the computer." }
         session.noticed()
         session.sendClipboard("two")
@@ -286,6 +289,21 @@ class SessionTest {
         viewer.hangUp()
         until { it.phase == Phase.Again }
         assertEquals(Session.CLIPBOARD_LOST to null, session.state.value.let { it.notice to it.news })
+    }
+
+    @Test fun `a word of the host that was on its way before proves nothing`(): Unit = test {
+        val viewer = opened(everything)
+        session.text("half")
+        session.sendClipboard("one")
+        Thread.sleep(100)
+        viewer.say("""{"t":"ping","n":1}""")
+        viewer.picture(1, jpeg(1))
+        marks(1)
+        assertNull(session.state.value.news)
+        viewer.hangUp()
+        val left = until { it.phase == Phase.Again }
+        assertTrue(left.textLost)
+        assertEquals(Session.CLIPBOARD_LOST, left.notice)
     }
 
     @Test fun `a picture larger than any that was asked for is refused`(): Unit = test {

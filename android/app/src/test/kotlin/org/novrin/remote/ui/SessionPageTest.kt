@@ -178,6 +178,22 @@ class SessionPageTest {
         assertEquals("+Enter", viewer.key())
     }
 
+    @Test fun `every other key comes after the word too`(): Unit {
+        val viewer = connected()
+        click("Keyboard")
+        val soft = onView { it.onCreateInputConnection(EditorInfo()) }
+        fun word() = soon { viewer.read() }!!["text"]?.jsonPrimitive?.content
+        onView { soft.setComposingText("ls", 1); soft.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_ENTER)); soft.finishComposingText() }
+        assertEquals("ls", word())
+        assertEquals("+Enter", viewer.key())
+        onView { soft.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_ENTER)) }
+        assertEquals("-Enter", viewer.key())
+        onView { soft.setComposingText("name", 1) }
+        click("Tab")
+        assertEquals("name", word())
+        assertEquals("+Tab", viewer.key())
+    }
+
     @Test fun `after lost text nothing is typed before the OK`(): Unit {
         val viewer = connected()
         click("Keyboard")
@@ -399,7 +415,7 @@ class SessionPageTest {
         phone.words = "héllo"
         click("More"); click("Send clipboard")
         assertEquals("héllo", viewer.awaits("clipboard")["text"]!!.jsonPrimitive.content)
-        viewer.say("""{"t":"pong","n":1}""")
+        soon { viewer.answers() }
         waitFor("Your clipboard was sent to the computer.")
     }
 

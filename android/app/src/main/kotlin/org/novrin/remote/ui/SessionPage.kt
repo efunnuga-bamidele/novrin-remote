@@ -94,7 +94,7 @@ fun SessionPage(id: String, computer: Computer?, wake: Waked?, remote: RemoteAct
             forgotUs = computer?.forgotUs == true || words == Problem.Unauthorized.words, touchpad = touchpad,
             wake = { if (computer != null) WakePart(computer, wake, remote) },
             bottomBar = {
-                if (isTight) KeyRow(typing.keys, system, mayType, Modifier.padding(horizontal = 12.dp))
+                if (isTight) KeyRow(typing, system, mayType, Modifier.padding(horizontal = 12.dp))
                 else SessionBar(state, touchpad, { touchpad = it }) {
                     if (state != null) MorePart(state, name, session!!)
                     if (state != null && Right.Control in state.rights) TypingPart(typing, system, mayType, soft) { soft = it }

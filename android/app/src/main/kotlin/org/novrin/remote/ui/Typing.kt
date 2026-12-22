@@ -7,6 +7,7 @@ import android.view.KeyEvent as AndroidKey
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -105,9 +106,15 @@ class Typing(private val key: (name: String, down: Boolean) -> Unit, private val
         }
     }
 
+    /** Sends the word that an on-screen keyboard still works on; it must stand before the next key. */
+    internal var finishWord: () -> Unit = {}
+    fun press(name: String) { finishWord(); keys.press(name) }
+    fun toggle(modifier: String) { finishWord(); keys.toggle(modifier) }
+
     /** False for what stays on this device. */
     internal fun event(e: AndroidKey): Boolean {
         if (!mayControl || e.action != AndroidKey.ACTION_DOWN && e.action != AndroidKey.ACTION_UP) return false
+        if (e.action == AndroidKey.ACTION_DOWN) finishWord()
         return keys.event(e.scanCode, e.keyCode, e.action == AndroidKey.ACTION_DOWN, e.unicodeChar and KeyCharacterMap.COMBINING_ACCENT_MASK)
     }
 }
@@ -159,6 +166,16 @@ private class TypingNode(private var typing: Typing, private var soft: Boolean) 
 private class TypingConnection(view: View, private val typing: Typing) : BaseInputConnection(view, false) {
     private var word = ""
 
+    init {
+        typing.finishWord = {
+            if (word.isNotEmpty()) {
+                finishComposingText()
+                // Or the keyboard would send the same word once more
+                view.context.getSystemService(InputMethodManager::class.java)?.restartInput(view)
+            }
+        }
+    }
+
     override fun setComposingText(text: CharSequence, newCursorPosition: Int): Boolean { word = text.toString(); return true }
     /** What was sent cannot be worked on again. */
     override fun setComposingRegion(start: Int, end: Int) = true
@@ -172,7 +189,10 @@ private class TypingConnection(view: View, private val typing: Typing) : BaseInp
     }
     override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int) = deleteSurroundingText(beforeLength, afterLength)
     override fun performEditorAction(actionCode: Int): Boolean { finishComposingText(); typing.keys.press(KeyNames.ENTER); return true }
-    override fun sendKeyEvent(event: AndroidKey) = typing.event(event) || super.sendKeyEvent(event)
+    override fun sendKeyEvent(event: AndroidKey): Boolean {
+        if (event.action == AndroidKey.ACTION_DOWN) finishComposingText()
+        return typing.event(event) || super.sendKeyEvent(event)
+    }
 
     /** Some keyboards ask to delete "everything" with a huge number. */
     private companion object { const val MOST = 100 }
@@ -180,10 +200,10 @@ private class TypingConnection(view: View, private val typing: Typing) : BaseInp
 
 /** Keys that an on-screen keyboard does not have. */
 @Composable
-fun KeyRow(keys: Keys, system: HostSystem, enabled: Boolean, modifier: Modifier = Modifier) =
+fun KeyRow(typing: Typing, system: HostSystem, enabled: Boolean, modifier: Modifier = Modifier) =
     Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
-        @Composable fun one(label: String, name: String, spoken: String = label) = KeyButton(label, spoken, enabled, null) { keys.press(name) }
-        @Composable fun waits(label: String, name: String) = KeyButton(label, label, enabled, name in keys.waiting) { keys.toggle(name) }
+        @Composable fun one(label: String, name: String, spoken: String = label) = KeyButton(label, spoken, enabled, null) { typing.press(name) }
+        @Composable fun waits(label: String, name: String) = KeyButton(label, label, enabled, name in typing.keys.waiting) { typing.toggle(name) }
         one("Esc", KeyNames.ESCAPE, "Escape")
         one("Tab", KeyNames.TAB)
         waits("Ctrl", KeyNames.CONTROL)
@@ -220,5 +240,5 @@ private fun KeyButton(label: String, spoken: String, enabled: Boolean, waiting: 
 @Composable
 fun TypingPart(typing: Typing, system: HostSystem, enabled: Boolean, soft: Boolean, setSoft: (Boolean) -> Unit) {
     Chip(if (soft) "Hide keyboard" else "Keyboard", { setSoft(!soft) }, enabled = enabled)
-    KeyRow(typing.keys, system, enabled)
+    KeyRow(typing, system, enabled)
 }
