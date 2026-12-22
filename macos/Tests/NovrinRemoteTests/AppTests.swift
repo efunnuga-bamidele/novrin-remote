@@ -8,9 +8,11 @@ import Testing
 @MainActor final class FakeStage {
     var frames = [NSRect(x: 0, y: 0, width: 1440, height: 875), NSRect(x: 1440, y: 0, width: 1920, height: 1055)]
     var works = true
+    /// So many times a bar is not there yet, as with the real window server.
+    var late = 0
     var up: [NSPanel] = []
     var stage: Stage {
-        Stage { self.frames } put: { p in if self.works, !self.up.contains(p) { self.up.append(p) }; return self.works } remove: { p in self.up.removeAll { $0 === p } }
+        Stage { self.frames } put: { p in if self.late > 0 { self.late -= 1; return false }; if self.works, !self.up.contains(p) { self.up.append(p) }; return self.works } remove: { p in self.up.removeAll { $0 === p } }
     }
 }
 @MainActor func until(_ s: Double = 6, _ what: () -> Bool) async -> Bool {
@@ -83,6 +85,16 @@ import Testing
         #expect(p.host.status.past.first?.ended != nil)
         await s.close()
         await p.end()
+    }
+    @Test func theSignMayComeAMomentLate() async {
+        let f = FakeStage(), sign = Sign(f.stage), v = ConnectedViewer(deviceID: "a", name: "Phone", kind: "android", since: .now)
+        f.late = 3
+        #expect(await sign.show(v))
+        #expect(f.up.count == 2)
+        await sign.hide()
+        f.works = false
+        #expect(await !sign.show(v))
+        #expect(sign.bars.isEmpty && sign.viewer == nil)
     }
     @Test func linksOnlyAskAndNeverReplaceAQuestion() async throws {
         let p = try await Pair(), n = p.navigation, link = URL(string: try #require(p.host.status.code?.links.first?.text))!

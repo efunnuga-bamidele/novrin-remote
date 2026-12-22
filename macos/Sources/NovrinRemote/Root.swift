@@ -8,10 +8,9 @@ struct RootView: View {
     @State private var hidden: String?
 
     private var sections: [AppSection] {
-        let name = navigation.host.status.viewer?.name
-        return [
+        [
             AppSection("computers", "My computers", emblem: .remote, palette: .pink),
-            AppSection("this", name.map { "This computer, seen by \($0)" } ?? "This computer", emblem: .thisComputer, palette: .pink),
+            AppSection("this", "This computer", emblem: .thisComputer, palette: .pink),
             AppSection("settings", "Settings", emblem: .settings, palette: .pink, atBottom: true),
         ]
     }

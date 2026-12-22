@@ -25,7 +25,8 @@ import RemoteCore
         // Without a bundle there is no real run, so it keeps its things apart too
         if isPretend, !demo, e["NOVRIN_DATA"]?.isEmpty != false { folder = AppFolder(url: .temporaryDirectory.appendingPathComponent("novrin-remote-unpackaged")) }
         let name = Host.current().localizedName ?? "Mac"
-        let computers = Computers(folder: folder, tokens: isPretend ? MemoryTokens() : KeychainTokens(), name: name)
+        let memory = MemoryTokens(), computers = Computers(folder: folder, tokens: isPretend ? memory : KeychainTokens(), name: name)
+        if demo { computers.list.forEach { memory.save("example", for: $0.id) } }
         navigation = Navigation(computers, HostModel(folder: folder, name: name, computers: computers, isPretend: isPretend), isPretend: isPretend)
         #if DEBUG
         around = Surroundings(isPretend: isPretend, given: e["NOVRIN_DEMO_STATE"] == "permissions" ? [] : Set(MacPermission.allCases))

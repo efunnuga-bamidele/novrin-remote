@@ -43,7 +43,14 @@ import SwiftUI
     func show(_ viewer: ConnectedViewer) async -> Bool {
         clear()
         self.viewer = viewer
-        guard look() else { clear(); return false }
+        // The window server may need a moment
+        var there = look()
+        for _ in 0..<10 where !there {
+            try? await Task.sleep(for: .milliseconds(50))
+            guard self.viewer == viewer else { return false }
+            there = look()
+        }
+        guard there else { clear(); return false }
         watch = Task { [weak self, pause] in
             var missed = 0
             while !Task.isCancelled {
