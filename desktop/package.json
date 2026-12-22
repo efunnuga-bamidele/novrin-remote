@@ -6,9 +6,12 @@
   "author": "BJTM Technologies",
   "license": "MIT",
   "private": true,
+  "main": "src/main.js",
   "scripts": {
+    "start": "electron .",
     "test": "node --test test/*.test.js",
-    "try:engine": "node scripts/hidden.js try-engine.js"
+    "try:engine": "node scripts/hidden.js try-engine.js",
+    "try:app": "node scripts/hidden.js try-app.js"
   },
   "devDependencies": {
     "electron": "^39.8.10",
