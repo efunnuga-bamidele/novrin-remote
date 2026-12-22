@@ -94,7 +94,7 @@ public actor RemoteHost {
     private var code: OpenCode?, tries = 0
     /// Callers that are not from home are only told so, and never take a place of the others.
     private(set) var waiting = Room(mostWaiting), strangers = Room(mostStrangers)
-    private var helping = 0, recent: [Peer: [ContinuousClock.Instant]] = [:], open: [ObjectIdentifier: Channel] = [:]
+    private var helping = 0, helped: [UUID: (device: String, channel: Channel)] = [:], recent: [Peer: [ContinuousClock.Instant]] = [:], open: [ObjectIdentifier: Channel] = [:]
     private var current: HostSession?, viewer: ConnectedViewer?, lastWake: ContinuousClock.Instant?
 
     public init(folder: AppFolder, name: String, parts: Parts, port: Int = Address.usualPort) throws { try self.init(folder: folder, name: name, parts: parts, port: port, timing: Timing(), onlyThisMac: false) { $0.isHome } }
@@ -175,6 +175,10 @@ public actor RemoteHost {
     public func remove(_ id: String) async throws {
         kept.devices.removeAll { $0.id == id }
         let saved = Result { try save() }
+        for h in helped.values where h.device == id {
+            h.channel.send(Message("bye", ["why": "removed"]))
+            h.channel.cancel()
+        }
         if current?.deviceID == id { await current?.end("removed") }
         try saved.get()
     }
@@ -277,7 +281,7 @@ public actor RemoteHost {
 
     private func see(_ channel: Channel, _ device: Device, _ hello: Message, _ known: () -> Void) async throws {
         let screens = await parts.screen.screens()
-        let new = HostSession(channel, device: device.id, rights: kept.devices.first { $0.id == device.id }?.rights ?? [], side: min(max(hello["max_side"]?.int ?? 2560, 160), 8192), screens: screens, screen: parts.screen, input: parts.input, clipboard: parts.clipboard, timing: timing) { [weak self] m, c in await self?.wake(m, c) }
+        let new = HostSession(channel, device: device.id, rights: kept.devices.first { $0.id == device.id }?.rights ?? [], side: min(max(hello["max_side"]?.int ?? 2560, 160), 8192), screens: screens, screen: parts.screen, input: parts.input, clipboard: parts.clipboard, timing: timing) { [weak self] m, c in await self?.wake(m, c, device.id) }
         // the same device again is one whose line broke
         while let old = current {
             guard old.deviceID == device.id || hello["take_over"]?.bool == true else { throw Refusal.busy }
@@ -328,18 +332,22 @@ public actor RemoteHost {
 
     // MARK: waking others
 
+    /// It may have been removed while its line was open.
+    private func isKnown(_ device: String) -> Bool { kept.devices.contains { $0.id == device } }
     private func help(_ channel: Channel, _ device: Device) async {
         let id = began(device, onlyWake: true)
+        helped[id] = (device.id, channel)
+        defer { helped[id] = nil }
         channel.reading { $0.total = nil }
         channel.send(welcome().adding(["rights": [], "screens": [], "state": "open"]))
         let alive = Task { [timing] in await channel.keepAlive(timing); channel.cancel() }
-        while let m = try? await channel.nextMessage(), m.t != "bye" { await wake(m, channel) }
+        while let m = try? await channel.nextMessage(), m.t != "bye" { await wake(m, channel, device.id) }
         alive.cancel()
         channel.cancel()
         ended(id)
     }
-    private func wake(_ m: Message, _ channel: Channel) async {
-        guard let mac = m["mac"]?.text.flatMap(MagicPacket.normalise) else { return }
+    private func wake(_ m: Message, _ channel: Channel, _ device: String) async {
+        guard isKnown(device), let mac = m["mac"]?.text.flatMap(MagicPacket.normalise) else { return }
         if m.t == "remember" {
             var all = kept.targets.filter { $0.mac != mac }
             guard all.count < Self.mostTargets else { return channel.send(Refusal.trouble.message) }
@@ -349,6 +357,7 @@ public actor RemoteHost {
             channel.send(Message("remembered"))
         } else if m.t == "wake" {
             let mine = await parts.known().compactMap(MagicPacket.normalise)
+            guard isKnown(device) else { return }
             guard mine.contains(mac) || kept.targets.contains(where: { $0.mac == mac }) else { return channel.send(Refusal.unauthorized.message) }
             guard lastWake.map({ seconds(since: $0) >= timing.wakePause }) ?? true, let packet = MagicPacket.make(mac) else { return channel.send(Refusal.busy.message) }
             lastWake = .now

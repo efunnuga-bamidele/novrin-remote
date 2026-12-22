@@ -20,7 +20,7 @@ Words: the **host** is the computer that is seen; the **viewer** is the device i
 4. While somebody is connected the host shows it all the time (menu bar or tray in another colour, and a small panel on top: "My phone sees this screen" with **Disconnect**). There is no hidden or silent mode and no setting for one.
 5. Every device has its own rights: `see`, `control`, `clipboard`. New devices get `see` and `control`; `clipboard` is off. The host enforces them, whatever the viewer asks.
    The Mac app also drops a viewer's own mouse and keys in its windows, except on **Disconnect**, so a device cannot click itself more rights. This stops clicks, not a determined person: with `control` a device acts as the user, and can reach the app's files and other programs.
-6. Moving the mouse or typing on the host itself always wins: the viewer's input is ignored for 1 second after it (where the system lets the host tell the two apart; otherwise say so).
+6. Moving the mouse or typing on the host itself always wins: the viewer's input is ignored for 1 second after it, and text and keys until the viewer has paused for a second, so that no half command runs (where the system lets the host tell the two apart; otherwise say so).
 7. When a connection ends, for whatever reason, every key and button that is still down is released.
 8. The host keeps a list of the last 200 connections (who, when, how long) and shows it. Keys, text, clipboard and pictures are never written down anywhere.
 9. No file transfer, no command running, no microphone, no camera, no login on a locked screen in this version.

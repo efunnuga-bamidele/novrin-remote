@@ -66,14 +66,15 @@ public final class MacScreen: ScreenSource {
 
     public func start(_ setup: CaptureSetup, deliver: @escaping @Sendable (any Shot) -> Void) async throws {
         guard system.mayCapture else { throw Problem.noScreenPermission }
-        let (old, running) = state.withLock { s in s.deliver = deliver; return (s.setup, s.capture) }
+        let (old, running, before) = state.withLock { s in s.deliver = deliver; return (s.setup, s.capture, s.turn) }
         if let old, let running, (old.screen, old.width, old.height) == (setup.screen, setup.width, setup.height) {
             try await running.change(fps: setup.fps)
-            return state.withLock { $0.setup = setup }
+            // a slow answer must not speak for a capture that began since
+            return state.withLock { if $0.turn == before { $0.setup = setup } }
         }
         // a new one always begins with a whole picture, even of a screen where nothing moves
-        let (turn, before) = state.withLock { s in s.turn += 1; defer { (s.capture, s.setup) = (nil, nil) }; return (s.turn, s.capture) }
-        await before?.stop()
+        let (turn, last) = state.withLock { s in s.turn += 1; defer { (s.capture, s.setup) = (nil, nil) }; return (s.turn, s.capture) }
+        await last?.stop()
         // somebody may have stopped it, or started another, while the old one took its time
         guard state.withLock({ $0.turn == turn }), let id = UInt32(setup.screen), system.displays().contains(where: { $0.id == id }) else { throw Problem.hostTrouble(nil) }
         let new = try await system.capture(id, setup, deliver: { [weak self] shot in
