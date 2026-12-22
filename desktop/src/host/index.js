@@ -3,7 +3,7 @@
 const { EventEmitter } = require("node:events");
 const path = require("node:path");
 const { openIdentity } = require("./certificate");
-const { openBook } = require("./book");
+const { allowed, openBook } = require("./book");
 const { createDoor } = require("./door");
 const { createPairing } = require("./pairing");
 const { Session, publicScreen } = require("./session");
@@ -23,15 +23,13 @@ const SYSTEM = { win32: "windows", linux: "linux", darwin: "mac" };
  * Events: "change" (something in state() is new), "paired" (device), "trouble" (Error).
  */
 class Host extends EventEmitter {
-  #book; #identity; #pairing; #door = null; #port = null; #session = null; #ended = null; #options; #wakes = new Set(); #lastWake = -Infinity; #turning = Promise.resolve();
+  #book = null; #identity = null; #pairing = null; #door = null; #port = null; #session = null; #ended = null; #options; #wakes = new Set(); #lastWake = -Infinity; #turning = Promise.resolve();
 
   constructor(options) {
     super();
     if (typeof options.sign?.show !== "function" || typeof options.sign.hide !== "function") throw new TypeError("A host needs a visible sign");
     this.#options = { port: PORT, system: SYSTEM[process.platform], knownMacs: () => [], interfaces: undefined, wake: sendWake, now: Date.now, ...options };
-    this.#book = openBook(options.folder, { now: this.#options.now });
-    this.#identity = openIdentity(path.join(options.folder, "identity.json"));
-    this.#pairing = createPairing({ fingerprint: this.#identity.fingerprint, now: this.#options.now });
+    try { this.#load(); } catch { /* start() and turnOn() try again and tell it */ }
     options.source.on?.("screens", () => this.#session?.screensChanged());
     options.sink.on?.("local", () => this.#session?.local());
     options.sink.on?.("change", () => { this.#session?.inputChanged(); this.emit("change"); });
@@ -42,18 +40,23 @@ class Host extends EventEmitter {
 
   /** Everything the window shows; no token, no hash, no key. */
   state() {
-    const { name, sink } = this.#options, code = this.#door && this.#pairing.current(), addresses = ownAddresses(this.#options.interfaces);
+    const { name, sink } = this.#options, book = this.#book, code = this.#door && this.#pairing.current(), addresses = ownAddresses(this.#options.interfaces);
     return {
-      on: this.#door !== null, wanted: this.#book.on, name, port: this.#port, fingerprint: this.#identity.fingerprint, addresses,
+      on: this.#door !== null, wanted: book?.on === true, name, port: this.#port, fingerprint: this.#identity?.fingerprint ?? null, addresses,
       pairing: code && { ...code, links: addresses.map((host) => ({ address: host, link: makeLink({ host, port: this.#port, fingerprint: this.#identity.fingerprint, code: code.code }) })) },
-      devices: this.#book.devices(), connected: this.#session && { ...this.#session.device, since: this.#session.since },
-      connections: this.#book.past(), cards: this.#book.cards(), input: sink.state?.() ?? { ready: true, localWins: false, problem: null },
+      devices: book?.devices() ?? [], connected: this.#session && { ...this.#session.device, since: this.#session.since },
+      connections: book?.past() ?? [], cards: book?.cards() ?? [], input: sink.state?.() ?? { ready: true, localWins: false, problem: null },
     };
   }
   /** Goes on as it was when the app was closed. */
-  start() { return this.#book.on ? this.turnOn() : Promise.resolve(); }
+  async start() { this.#load(); if (this.#book.on) await this.turnOn(); }
   turnOn() { return this.#turn(async () => { await this.#open(); this.#book.on = true; }); }
-  turnOff() { return this.#turn(async () => { this.#book.on = false; await this.#shut(); }); }
+  turnOff() {
+    return this.#turn(async () => {
+      const shutting = this.#shut(); // the door is shut and everybody is gone before anything is written down
+      try { this.#load(); this.#book.on = false; } finally { await shutting; }
+    });
+  }
   /** The app quits; the switch stays as it is. */
   close() { return this.#turn(() => this.#shut()); }
   startPairing() {
@@ -62,26 +65,42 @@ class Host extends EventEmitter {
     this.emit("change");
     return this.state().pairing;
   }
-  stopPairing() { this.#pairing.stop(); this.emit("change"); }
+  stopPairing() { this.#pairing?.stop(); this.emit("change"); }
   setRights(id, rights) {
-    const now = this.#book.setRights(id, rights);
-    if (this.#session?.device.id === id) this.#session.setRights(now);
+    this.#load();
+    if (this.#session?.device.id === id) this.#session.setRights(allowed(rights));
+    this.#book.setRights(id, rights);
     this.emit("change");
   }
   removeDevice(id) {
-    this.#book.remove(id);
+    this.#load();
     if (this.#session?.device.id === id) this.#session.end("removed");
     for (const line of this.#wakes) if (line.device === id) line.end({ t: "bye", why: "removed" });
+    this.#book.remove(id);
     this.emit("change");
   }
-  forgetCard(mac) { this.#book.forgetCard(mac); this.emit("change"); }
+  forgetCard(mac) { this.#load(); this.#book.forgetCard(mac); this.emit("change"); }
   disconnect() { this.#session?.end("disconnected"); }
   /** Only after the person at this computer pressed the button. */
   sendClipboard() { this.#session?.sendClipboard(); }
 
   #turn(what) { const done = this.#turning.then(what); this.#turning = done.catch(() => {}); return done.finally(() => this.emit("change")); }
+  /** What is kept, and the certificate. A file that cannot be read now is not a missing one: nothing new is made in its place. */
+  #load() {
+    if (this.#book) return;
+    const { folder, now } = this.#options;
+    try {
+      const identity = openIdentity(path.join(folder, "identity.json")), book = openBook(folder, { now, trouble: (error) => this.emit("trouble", error) });
+      this.#identity = identity;
+      this.#pairing = createPairing({ fingerprint: identity.fingerprint, now });
+      this.#book = book;
+    } catch (cause) {
+      throw new Trouble("files", "The files of this app cannot be opened, so your devices cannot get in. Another program may be using them, the disk may be full, or their folder may be locked. Turn this on again after that is mended.", { cause });
+    }
+  }
   async #open() {
     if (this.#door) return;
+    this.#load();
     const { port, bind, limits, times, peerOf, source, sink, lock } = this.#options;
     const door = createDoor({ identity: this.#identity, limits, times, peerOf, greet: (line) => this.#greet(line) });
     try { this.#port = await door.listen(port, bind); } catch (error) {
@@ -95,12 +114,18 @@ class Host extends EventEmitter {
     lock?.start?.();
   }
   async #shut() {
-    this.#pairing.stop();
-    this.#session?.end("off");
-    for (const line of this.#wakes) line.end({ t: "bye", why: "off" });
     const door = this.#door;
     this.#door = this.#port = null;
-    await door?.close();
+    this.#pairing?.stop();
+    let closed;
+    try {
+      this.#session?.end("off");
+      for (const line of this.#wakes) line.end({ t: "bye", why: "off" });
+    } finally {
+      this.#options.sign.hide();
+      closed = door?.close();
+    }
+    await closed;
     this.#options.source.close?.();
     this.#options.sink.stop?.();
     this.#options.lock?.stop?.();
@@ -145,14 +170,15 @@ class Host extends EventEmitter {
     old?.end("taken_over");
     const session = new Session({ line, device, hello, source, sink, clipboard, locked, act: (name) => this.#act(session, name, act) });
     this.#session = session;
-    this.#ended = this.#book.connected(device, "session");
     session.on("end", () => this.#over(session));
     session.on("trouble", (error) => this.emit("trouble", error));
     session.on("other", (message) => this.#wakeMessage(line, message));
+    this.#ended = this.#book.connected(device, "session");
     this.emit("change");
     // The sign comes first. Until it is on the screen this device hears nothing, sees nothing and moves nothing.
-    Promise.resolve().then(() => sign.show({ ...session.device, since: session.since })).then(() => {
-      if (session.over) return;
+    // It may be over before that: then there is nobody to show, and a sign that came too late goes away again.
+    Promise.resolve().then(() => (session.over ? null : sign.show({ ...session.device, since: session.since }))).then(() => {
+      if (session.over) { if (!this.#session) sign.hide(); return; }
       sink.start?.();
       session.begin();
       line.welcomed();
@@ -163,9 +189,8 @@ class Host extends EventEmitter {
   #over(session) {
     if (this.#session !== session) return;
     this.#session = null;
-    this.#ended();
-    this.#options.sink.rest?.(); // a long text that is still being typed ends with the session
     this.#options.sign.hide();
+    this.#ended?.();
     this.emit("change");
   }
   #act(session, name, act) {
