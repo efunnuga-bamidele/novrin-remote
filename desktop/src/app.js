@@ -100,7 +100,7 @@ function start({ hidden = false, parts = null, ask = systemAsk, folder = null } 
     const { problem } = await bridge.answer(on ? "turnOn" : "turnOff", []);
     drawn = null; // the click has moved the check mark already
     drawTray();
-    if (problem) await ask(win, { type: "warning", message: "This computer cannot be seen", detail: problem.message, buttons: ["Close"] });
+    if (problem) await ask(win, { type: "warning", message: host.state().on ? "This computer can be seen" : "This computer cannot be seen", detail: problem.message, buttons: ["Close"] });
   }
   /** Only when it says something else: a new menu closes the one that is open. */
   function drawTray() {
