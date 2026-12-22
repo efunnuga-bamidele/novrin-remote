@@ -53,6 +53,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowClipboardManager
+import org.robolectric.shadows.ShadowSystemClock
 
 /** The real app, with keys that Robolectric has. */
 class SoftApp : RemoteApp() {
@@ -166,6 +167,58 @@ class SessionPageTest {
         onView { soft.setComposingText("end", 1) }
         click("Hide keyboard")
         assertEquals("a word is not lost with the keyboard", "end", viewer.awaits("text")["text"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun `the Enter of the soft keyboard comes after the word`(): Unit {
+        val viewer = connected()
+        click("Keyboard")
+        val soft = onView { it.onCreateInputConnection(EditorInfo()) }
+        onView { soft.setComposingText("ls", 1); soft.performEditorAction(EditorInfo.IME_ACTION_GO) }
+        assertEquals("ls", soon { viewer.read() }!!["text"]?.jsonPrimitive?.content)
+        assertEquals("+Enter", viewer.key())
+    }
+
+    @Test fun `after lost text nothing is typed before the OK`(): Unit {
+        val viewer = connected()
+        click("Keyboard")
+        val soft = onView { it.onCreateInputConnection(EditorInfo()) }
+        onView { soft.commitText("half", 1) }
+        viewer.awaits("text"); viewer.hangUp()
+        waitFor(Session.TEXT_LOST)
+        val second = soon { host.next() }
+        soon { second.welcome() }
+        phase { it == Phase.Open }
+        rule.waitForIdle()
+        real(28, KeyEvent.KEYCODE_ENTER)
+        click("OK")
+        rule.waitUntil(5_000) { session()!!.state.value.mayType }
+        rule.waitForIdle()
+        assertFalse(sees(Session.TEXT_LOST))
+        real(48, KeyEvent.KEYCODE_B)
+        assertEquals("+KeyB", second.key())
+    }
+
+    @Test fun `Connect again is no OK to lost text`(): Unit {
+        val viewer = connected()
+        real(30, KeyEvent.KEYCODE_A)
+        viewer.awaits("key"); viewer.frame(3, ByteArray(1))
+        phase { it is Phase.Ended }
+        waitFor(Session.TEXT_LOST)
+        val first = session()
+        click("Connect again")
+        rule.waitUntil(5_000) { session().let { it != null && it !== first && it.state.value.textLost } }
+        waitFor(Session.TEXT_LOST)
+    }
+
+    @Test fun `after five minutes in the background it is over, and can connect again`(): Unit {
+        val viewer = connected()
+        screen.moveToState(Lifecycle.State.CREATED)
+        viewer.awaits("pause")
+        ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(Session.BACKGROUND_MS))
+        screen.moveToState(Lifecycle.State.RESUMED)
+        waitFor(Session.WAS_AWAY)
+        viewer.awaits("bye")
+        assertTrue(sees("Connect again"))
     }
 
     @Test fun `no modifier waits after a stop or without control`(): Unit {
@@ -346,6 +399,7 @@ class SessionPageTest {
         phone.words = "héllo"
         click("More"); click("Send clipboard")
         assertEquals("héllo", viewer.awaits("clipboard")["text"]!!.jsonPrimitive.content)
+        viewer.say("""{"t":"pong","n":1}""")
         waitFor("Your clipboard was sent to the computer.")
     }
 

@@ -8,13 +8,13 @@ import kotlinx.coroutines.async
 import org.novrin.remote.core.Picture
 import org.novrin.remote.data.Computers
 import org.novrin.remote.data.SoftKeys
+import org.novrin.remote.net.Clock
 import org.novrin.remote.net.Dial
 import org.novrin.remote.net.FakeHost
-import org.novrin.remote.net.HandClock
 
 const val CODE = "7K3QMX9T2B"
 
-fun computers(folder: File, clock: HandClock): Computers {
+fun computers(folder: File, clock: Clock): Computers {
     val keys = mutableMapOf<String, SoftKeys>()
     return Computers(folder, Dial(clock)) { synchronized(keys) { keys.getOrPut(it) { SoftKeys() } } }
 }

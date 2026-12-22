@@ -18,8 +18,10 @@ import org.novrin.remote.core.MouseButton
 import org.novrin.remote.core.Problem
 import org.novrin.remote.core.Say
 import org.novrin.remote.data.Computers
+import org.novrin.remote.net.Clock
 import org.novrin.remote.net.FakeHost
 import org.novrin.remote.net.HandClock
+import org.novrin.remote.net.Line
 import org.novrin.remote.net.awaitTrue
 
 class SessionTest {
@@ -34,9 +36,11 @@ class SessionTest {
     @AfterEach fun close() { if (::session.isInitialized) session.bye(); host.close() }
 
     private fun test(block: suspend CoroutineScope.() -> Unit): Unit = runBlocking(Dispatchers.Default) { withTimeout(30_000) { block() } }
-    private suspend fun CoroutineScope.begin() { all = computers(folder, clock); pair(all, host); session = Session(all, host.fingerprint, painter, 1600, clock) }
-    private suspend fun CoroutineScope.opened(welcome: String = FakeHost.WELCOME): FakeHost.Viewer {
-        begin()
+    private suspend fun CoroutineScope.begin(mine: Clock = clock, painter: Painter = this@SessionTest.painter) {
+        all = computers(folder, mine); pair(all, host); session = Session(all, host.fingerprint, painter, 1600, mine)
+    }
+    private suspend fun CoroutineScope.opened(welcome: String = FakeHost.WELCOME, mine: Clock = clock, painter: Painter = this@SessionTest.painter): FakeHost.Viewer {
+        begin(mine, painter)
         return host.next().also { it.welcome(welcome); assertEquals(view, it.read()) }
     }
     private suspend fun until(what: (SessionState) -> Boolean) = session.state.first(what)
@@ -146,6 +150,9 @@ class SessionTest {
 
     @Test fun `absurd sizes are never unpacked`(): Unit = test {
         val viewer = opened()
+        session.look(maxSide = 8192)
+        val view = Say.view("1", 8192, 60, 15)
+        assertEquals(view, viewer.read())
         viewer.picture(1, jpeg(1, 8193, 9), width = 8193)
         assertEquals(listOf(view, Say.seen(1)), listOf(viewer.read(), viewer.read()))
         viewer.picture(2, jpeg(1, 8192, 4609), width = 8192, height = 4609)
@@ -232,5 +239,114 @@ class SessionTest {
         viewer.say(FakeHost.WELCOME.replace("welcome", "rights").replace("\"control\"", "\"clipboard\""))
         viewer.say("""{"t":"clipboard","text":"with the right"}""")
         assertEquals("with the right", session.clipboard.first().text)
+    }
+
+    private val pong = """{"t":"pong","n":1}"""
+    private fun FakeHost.Viewer.reads(vararg messages: Any?) = assertEquals(messages.toList(), List(messages.size) { read() })
+
+    @Test fun `text on a line that dies is told, and nothing is typed on the new one before the OK`(): Unit = test {
+        val first = opened()
+        session.text("half")
+        first.reads(Say.text("half").single())
+        first.hangUp()
+        assertTrue(until { it.phase == Phase.Again }.textLost)
+        retry()
+        val second = host.next().also { it.welcome() }
+        assertFalse(until { it.phase == Phase.Open }.mayType)
+        session.key("Enter", true)
+        session.text("x")
+        session.scroll(0.0, 1.0)
+        session.textRead()
+        session.key("KeyA", true)
+        second.reads(view, Say.scroll(0.0, 1.0), Say.key("KeyA", true))
+    }
+
+    @Test fun `text that the host was heard after is not lost, but a key without a line is`(): Unit = test {
+        val viewer = opened()
+        session.text("all")
+        viewer.reads(Say.text("all").single())
+        viewer.say(pong)
+        viewer.hangUp()
+        assertFalse(until { it.phase == Phase.Again }.textLost)
+        session.key("Enter", true)
+        until { it.textLost }
+    }
+
+    @Test fun `the clipboard counts as sent when the host was heard after it`(): Unit = test {
+        val viewer = opened(everything)
+        session.sendClipboard("one")
+        viewer.reads(Say.clipboard("one"))
+        Thread.sleep(100)
+        assertNull(session.state.value.news)
+        viewer.say(pong)
+        until { it.news == "Your clipboard was sent to the computer." }
+        session.noticed()
+        session.sendClipboard("two")
+        viewer.reads(Say.clipboard("two"))
+        viewer.hangUp()
+        until { it.phase == Phase.Again }
+        assertEquals(Session.CLIPBOARD_LOST to null, session.state.value.let { it.notice to it.news })
+    }
+
+    @Test fun `a picture larger than any that was asked for is refused`(): Unit = test {
+        val viewer = opened()
+        session.look(maxSide = 800)
+        viewer.reads(Say.view("1", 800, 60, 15))
+        viewer.picture(1, jpeg(1, 1616, 900), width = 1616, height = 900)
+        session.shown(marks(1))
+        viewer.reads(Say.seen(1))
+        viewer.picture(2, jpeg(2, 900, 1617), width = 900, height = 1617)
+        viewer.reads(Say.view("1", 800, 60, 15), Say.seen(2))
+    }
+
+    @Test fun `no memory for reading ends with words`(): Unit = test {
+        val full = java.util.concurrent.atomic.AtomicBoolean()
+        val viewer = opened(mine = object : Clock by clock {
+            override fun now(): Long { if (full.getAndSet(false)) throw OutOfMemoryError(); return clock.now() }
+        })
+        full.set(true)
+        viewer.say(pong)
+        until { it.phase == Phase.Ended(Session.NO_MEMORY) }
+        assertNull(viewer.read())
+    }
+
+    @Test fun `no memory for painting ends with words`(): Unit = test {
+        val viewer = opened(painter = { _, _ -> null })
+        viewer.picture(1, jpeg(1))
+        until { it.phase == Phase.Ended(Session.NO_MEMORY) }
+        assertNull(viewer.read())
+    }
+
+    @Test fun `five minutes in the background end it with a goodbye`(): Unit = test {
+        val viewer = opened()
+        session.pause()
+        viewer.reads(Say.pause())
+        clock.awaitSleeper(Session.BACKGROUND_MS)
+        repeat((Session.BACKGROUND_MS / Line.PING_MS).toInt()) {
+            assertEquals(Phase.Open, session.state.value.phase)
+            clock.awaitSleeper(Line.PING_MS)
+            viewer.say(pong)
+            clock.move(Line.PING_MS)
+        }
+        until { it.phase == Phase.Ended(Session.WAS_AWAY) }
+        viewer.reads(Say.bye(), null)
+    }
+
+    @Test fun `coming back looks at the clock, for Android may have held up the app`(): Unit = test {
+        val held = java.util.concurrent.atomic.AtomicLong()
+        val viewer = opened(mine = object : Clock by clock { override fun now() = clock.now() + held.get() })
+        session.pause()
+        viewer.reads(Say.pause())
+        clock.awaitSleeper(Session.BACKGROUND_MS)
+        held.set(Session.BACKGROUND_MS - 1)
+        session.resume()
+        viewer.reads(view)
+        session.pause()
+        viewer.reads(Say.pause())
+        clock.awaitSleeper(Session.BACKGROUND_MS)
+        held.addAndGet(Session.BACKGROUND_MS)
+        session.resume()
+        until { it.phase == Phase.Ended(Session.WAS_AWAY) }
+        viewer.reads(Say.bye())
     }
 }

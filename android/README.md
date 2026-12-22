@@ -10,6 +10,7 @@ controlling, above all real on-screen keyboards, how much room they leave, Back 
 system stay hidden under a menu or a question, and very long texts in the clipboard.
 
 - `ui/Typing.kt` sends keys and text no faster than a host takes them, and says so when text did not get there.
+  `Session` does the same for what a dying line may have swallowed: nothing more is typed until people say OK.
 - `ui/More.kt` is the only place that touches the phone's clipboard, only as plain text. Text that the computer sends
   without being asked waits in `SessionHolder` for a yes; the question shows only its length. It is never logged or saved.
 - `core` has no Android in it: messages, codes, addresses. `net`: the line. `data`: what is kept. `model`: waking, the

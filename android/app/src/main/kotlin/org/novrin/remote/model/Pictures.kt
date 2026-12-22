@@ -39,6 +39,8 @@ internal class Pictures(private val painter: Painter, private val seen: (Long) -
         const val MAX_PIXELS = 8192 * 4608
         /** The one on the screen, and the two that a host may have on the way. */
         const val SURFACES = 3
+        /** A host may round a side up by so much. */
+        const val ROUNDING = 16
 
         fun fits(width: Int, height: Int) = width <= MAX_SIDE && height <= MAX_SIDE && width * height <= MAX_PIXELS
     }
@@ -55,6 +57,8 @@ internal class Pictures(private val painter: Painter, private val seen: (Long) -
     /** What is on the [canvas] is of no use: only a whole picture is. */
     private var lost = true
     private var paused = false
+    /** The longest side that was asked for in this line. */
+    private var largest = 0
 
     /** Every picture whose surface somebody may still be drawing, or that waits to be used again. */
     private val given = ArrayList<ScreenPicture>()
@@ -65,9 +69,13 @@ internal class Pictures(private val painter: Painter, private val seen: (Long) -
 
     /** A new line, or the first: numbers of the one before mean nothing to it. */
     fun start() {
+        largest = 0
         waiting.clear()
         lost = true
     }
+
+    /** The host was asked for pictures of at most [side]. Earlier requests still count, for their pictures may be on the way. */
+    fun asked(side: Int) { largest = maxOf(largest, side) }
 
     /** Until [resume] nothing is painted, and everything answered at once. */
     fun pause() {
@@ -105,7 +113,7 @@ internal class Pictures(private val painter: Painter, private val seen: (Long) -
         screen = part.screen
         unfinished = !part.last
         lost = false
-        val good = follows && fits(part.width, part.height) && (!part.whole || (part.w == part.width && part.h == part.height)) &&
+        val good = follows && fits(part.width, part.height) && maxOf(part.width, part.height) <= largest + ROUNDING && (!part.whole || (part.w == part.width && part.h == part.height)) &&
             Jpeg.size(part.frame, Picture.JPEG_AT) == part.w to part.h
         // Free is what is older than a picture that was shown. Without room the host sent more than it may.
         val free = if (good && part.last) given.firstOrNull { it.order < shown } else null
@@ -120,12 +128,12 @@ internal class Pictures(private val painter: Painter, private val seen: (Long) -
         return if (part.last) ScreenPicture(surface, ++order) else null
     }
 
-    /** Null when something went wrong. Otherwise the canvas, or for a last part a copy of it, on [free] if that has the right size. */
+    /** Null when [part] is broken; an [OutOfMemoryError] when there is no room. Otherwise the canvas, or for a last part a copy of it, on [free] if that has the right size. */
     private fun paint(part: Picture, free: Surface?): Surface? {
-        fun Surface?.orNew() = this?.takeIf { it.width == part.width && it.height == part.height } ?: painter.blank(part.width, part.height)
-        val on = canvas.orNew() ?: return null
+        fun Surface?.orNew() = this?.takeIf { it.width == part.width && it.height == part.height } ?: painter.blank(part.width, part.height) ?: throw OutOfMemoryError()
+        val on = canvas.orNew()
         canvas = on
         if (!on.draw(part)) return null
-        return if (part.last) free.orNew()?.also { it.copy(on) } else on
+        return if (part.last) free.orNew().also { it.copy(on) } else on
     }
 }
