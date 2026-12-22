@@ -60,7 +60,7 @@ One viewer at a time. Another paired viewer gets `busy`, and may send `{"t":"hel
 
 Header of 24 bytes, big endian, then one JPEG:
 `u32 number, u8 screen index, u8 flags (1 = whole picture, 2 = last part of this number), u16 reserved, u16 width, u16 height of the whole picture as sent, u16 x, u16 y, u16 w, u16 h of this part, u32 milliseconds since the session began`.
-The first picture after `view`, and after any change of size, is a whole one. Later ones may be only the parts that changed. The viewer answers each last part with
+The first picture after `view`, and after any change of size, is a whole one. A whole one is a single part that covers everything. Later ones may be only the parts that changed. The viewer answers each last part with
 `{"t":"seen","number":N}`; the host has at most 2 unanswered numbers on the way and drops newer screens instead of queueing them, so a slow line means fewer pictures, never old ones.
 From the time between sending and `seen` the host lowers quality first (to 35), then size (to 0.5), then rate (to 4 a second), and goes back up slowly. Nothing changed: nothing is sent.
 The mouse pointer is part of the picture.
