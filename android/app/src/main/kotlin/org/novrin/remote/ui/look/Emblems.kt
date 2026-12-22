@@ -63,6 +63,8 @@ enum class EmblemGlyph(val strokes: List<Pair<String, Float>>, val fills: List<S
     Bell(listOf("M-15 11C-10 6 -12 -4 -11 -8A11 11 0 0 1 11 -8C12 -4 10 6 15 11Z" to 5.5f, "M-4 18H4" to 5.5f)),
     Phone(listOf("M-11 -21H11V21H-11Z" to 5.5f, "M-3 14H3" to 5f)),
     Dials(listOf("M-20 -10H20M-20 10H20" to 5.5f), listOf("M-12 -10A6 6 0 1 0 0 -10A6 6 0 1 0 -12 -10Z", "M2 10A6 6 0 1 0 14 10A6 6 0 1 0 2 10Z")),
+    Screen(listOf("M-21 -17H21V9H-21Z" to 5.5f, "M0 9V18M-10 18H10" to 5.5f)),
+    Waves(listOf("M-9 3A13 13 0 0 1 9 3" to 5.5f, "M-19 -7A27 27 0 0 1 19 -7" to 5.5f), listOf("M-4 13A4 4 0 1 0 4 13A4 4 0 1 0 -4 13Z")),
     Pulse(listOf("M-22 2H-11L-4 -15L5 15L11 2H22" to 6f)),
 }
 
@@ -77,6 +79,8 @@ enum class MiniEmblem(val shape: EmblemShape, val glyph: EmblemGlyph, val palett
     Alerts(EmblemShape.SquircleR, EmblemGlyph.Bell, Palette.Aqua),
     PairedApps(EmblemShape.Squircle, EmblemGlyph.Phone, Palette.Sky),
     Settings(EmblemShape.Disc, EmblemGlyph.Dials, Palette.Indigo),
+    Computer(EmblemShape.Squircle, EmblemGlyph.Screen, Palette.Pink),
+    Waker(EmblemShape.Disc, EmblemGlyph.Waves, Palette.Pink),
     Activity(EmblemShape.SquircleR, EmblemGlyph.Pulse, Palette.Teal),
 }
 

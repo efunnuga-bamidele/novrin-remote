@@ -59,6 +59,7 @@ data class Palette(val c1: Color, val c2: Color, val c3: Color) {
         val Violet = Palette(Color(0xFFC4B5FD), Color(0xFF6D5BD6), Color(0xFF271D6E))
         val Sky = Palette(Color(0xFFA5E4FF), Color(0xFF0EA5E9), Color(0xFF0A3D6B))
         val Aqua = Palette(Color(0xFFA5F3FC), Color(0xFF0891B2), Color(0xFF0B3A52))
+        val Pink = Palette(Color(0xFFFF9CCB), Color(0xFFC0286F), Color(0xFF35071F))
         val Indigo = Palette(Color(0xFFB8C4FF), Color(0xFF4F5FE0), Color(0xFF1C1F6B))
     }
 }

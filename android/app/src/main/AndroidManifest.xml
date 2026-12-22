@@ -1,8 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Talks only to the user's own computers, only over TLS. -->
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Only to read the QR code of a computer. A link or a typed code does the same without a camera. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <!-- No backups and no move to a new phone: the tokens stay in this phone (noBackupFilesDir, encrypted). -->
     <application
@@ -15,14 +21,30 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.NovrinRemote"
         android:usesCleartextTraffic="false">
+        <!-- Turning the phone, resizing the window, the dark theme or other letters must not close a question: Compose
+             draws anew by itself. Not locale and layoutDirection: words already drawn would stay as they were. -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|fontScale|density"
             android:exported="true"
-            android:launchMode="singleTask">
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Any web page can open one of these: MainActivity only hands it on, and the app asks. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="novrinremote" android:host="pair" />
+            </intent-filter>
         </activity>
+        <!-- Reads the QR code. The library holds it in landscape; here it turns with the phone. -->
+        <activity
+            android:name="com.journeyapps.barcodescanner.CaptureActivity"
+            android:screenOrientation="unspecified"
+            tools:replace="android:screenOrientation" />
     </application>
 </manifest>
