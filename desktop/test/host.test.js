@@ -56,7 +56,7 @@ test("pairing with the right code, once", async (t) => {
   assert.equal(host.state().pairing, null);
 });
 test("five wrong codes in parallel, and then not even the right one", async (t) => {
-  const fake = await fakeHost(t, { limits: { waiting: 50 } }), { code } = fake.host.startPairing();
+  const fake = await fakeHost(t, { limits: { waiting: 50, perAddress: 50 } }), { code } = fake.host.startPairing();
   const lines = await Promise.all(Array.from({ length: 12 }, () => dial(t, fake.port)));
   for (const line of lines) line.send({ t: "pair", v: 1, name: "x", kind: "mac", proof: "0".repeat(64) });
   await Promise.all(lines.map((line) => line.closed()));
@@ -86,7 +86,7 @@ test("expired codes, no code, and wrong ways to pair", async (t) => {
 
 test("strangers: address, number, speed, time and size", async (t) => {
   let from = "8.8.8.8";
-  const fake = await fakeHost(t, { peerOf: () => from, limits: { perSecond: 4, waiting: 8, early: 400 } });
+  const fake = await fakeHost(t, { peerOf: () => from, limits: { perSecond: 4, waiting: 8, perAddress: 4, early: 400 } });
   assert.ok((await dial(t, fake.port)).isClosed);
   from = "::ffff:8.8.8.8";
   assert.ok((await dial(t, fake.port)).isClosed);

@@ -4,9 +4,12 @@ const { EventEmitter } = require("node:events");
 const { Pace, between } = require("./pace");
 const { Trouble } = require("../trouble");
 
-const UNANSWERED = 2, INPUTS = 500, LOCAL_WINS = 1000, TEXT = 1000, LINES = 50;
+const UNANSWERED = 2, INPUTS = 500, LOCAL_WINS = 1000, TEXT = 1000, TEXTS = 4000, LINES = 50;
 const BUTTONS = ["left", "right", "middle"], INPUT = new Set(["move", "button", "scroll", "key", "text", "clipboard", "get_clipboard", "action"]);
 const isNumber = (value) => typeof value === "number" && !Number.isNaN(value);
+
+/** How long a text takes on the slowest system, in ms: Linux types one sign after the other. */
+const typing = (signs) => signs.reduce((ms, sign) => ms + (sign < "\x7f" ? 10 : 60), 0);
 
 /** A place on one screen, 0 to 1, as a place on all screens together, 0 to 65535: what both systems want. The middle of the pixel. */
 function onDesktop(screens, screen, x, y) {
@@ -25,13 +28,14 @@ const publicScreen = ({ id, name, width, height, main }) => ({ id, name, width, 
  *           layout() (optional) -> [{ bounds }] of all screens there are, when screens() does not hold them all;
  *           grab({ screen, maxSide, quality, whole }) -> null (nothing changed) or { width, height, whole, parts: [{ x, y, w, h, jpeg }] }; stop()
  * `sink`: move(x, y), button(name, down), scroll(dx, dy), key(code, down) -> false if it has no such key, text(text);
- *         state() (optional) -> { ready, localWins, problem }: `problem` is null or says in words why nothing can be moved or typed
+ *         state() (optional) -> { ready, localWins, problem }: `problem` is null or says in words why nothing can be moved or typed;
+ *         rest() (optional): stops a text that is still being typed
  * `clipboard`: read(), write(text). `act(name)`: lock or sleep.
  */
 class Session extends EventEmitter {
   #line; #source; #sink; #clipboard; #act; #locked; #begun = Date.now(); #over = false; #open = false;
   #rights; #view = null; #screen = null; #limit; #pace = new Pace(); #whole = true; #size = ""; #number = 0; #sent = new Map(); #busy = false; #round = 0; #timer = null; #last = 0;
-  #held = new Map(); #told = true; #second = 0; #count = 0; #localUntil = 0;
+  #held = new Map(); #told = true; #second = 0; #count = 0; #localUntil = 0; #texts = [];
 
   constructor({ line, device, hello, source, sink, clipboard, act, locked }) {
     super();
@@ -50,7 +54,7 @@ class Session extends EventEmitter {
 
   setRights(rights) {
     this.#rights = new Set(rights);
-    if (!this.#rights.has("control")) this.#releaseAll();
+    if (!this.#rights.has("control")) this.#letGo();
     if (!this.#open) return; // `welcome` tells it
     this.#restart();
     this.#line.send({ t: "rights", rights: [...rights] });
@@ -59,7 +63,7 @@ class Session extends EventEmitter {
   setLocked(locked) {
     if (this.#over || locked === this.#locked) return;
     this.#locked = locked;
-    if (locked) this.#releaseAll();
+    if (locked) this.#letGo();
     if (!this.#open) return;
     this.#restart();
     this.#line.send({ t: "state", ...this.condition() });
@@ -80,17 +84,15 @@ class Session extends EventEmitter {
     this.#restart();
   }
   /** Somebody at the computer itself moved the mouse or typed. */
-  local() { this.#localUntil = Date.now() + LOCAL_WINS; this.#releaseAll(); }
+  local() { this.#localUntil = Date.now() + LOCAL_WINS; this.#letGo(); }
   sendClipboard() { if (this.#open && this.#rights.has("clipboard")) this.#giveClipboard(); }
   end(why) { this.#line.end({ t: "bye", why }); this.#finish(); }
 
   #finish() {
     if (this.#over) return;
     this.#over = true;
-    this.#releaseAll();
     clearTimeout(this.#timer);
-    this.#source.stop();
-    this.emit("end");
+    try { this.#letGo(); this.#source.stop(); } finally { this.emit("end"); } // the sign and the list wait for it
   }
   #message(message) {
     if (this.#over || !this.#open) return;
@@ -129,29 +131,30 @@ class Session extends EventEmitter {
     const whole = this.#whole;
     this.#busy = true;
     this.#last = Date.now();
-    let picture = null, trouble = null;
-    try { picture = await this.#source.grab({ screen: this.#screen, maxSide, quality, whole }); } catch (error) { trouble = error; }
-    this.#busy = false;
-    if (round === this.#round && this.#showing()) {
-      if (trouble) {
-        this.#view = null; // until the viewer asks again
-        const code = trouble.kind === "no_screen_permission" ? trouble.kind : "internal";
-        this.#line.send({ t: "error", code, message: new Trouble(code).message });
-        this.emit("trouble", trouble);
-        return this.#restart();
-      }
-      if (picture?.parts.length && (picture.whole || !whole)) {
+    const wanted = () => round === this.#round && this.#showing();
+    let trouble = null;
+    try {
+      const picture = await this.#source.grab({ screen: this.#screen, maxSide, quality, whole });
+      if (wanted() && picture?.parts.length && (picture.whole || !whole)) {
+        this.#send(picture);
         this.#whole = false;
         this.#size = `${this.#screen} ${maxSide}`;
-        this.#send(picture);
       }
+    } catch (error) { trouble = error; }
+    this.#busy = false;
+    if (trouble && wanted()) {
+      this.#view = null; // until the viewer asks again
+      const code = trouble.kind === "no_screen_permission" ? trouble.kind : "internal";
+      this.#line.send({ t: "error", code, message: new Trouble(code).message });
+      this.emit("trouble", trouble);
+      return this.#restart();
     }
     this.#next();
   }
   #send({ width, height, whole, parts }) {
     const number = ++this.#number, screen = Math.max(0, this.#source.screens().findIndex((one) => one.id === this.#screen)), ms = Date.now() - this.#begun;
-    this.#sent.set(number, Date.now());
     parts.forEach(({ jpeg, ...place }, i) => this.#line.sendPicture({ number, screen, whole, last: i === parts.length - 1, width, height, ...place, ms }, jpeg));
+    this.#sent.set(number, Date.now()); // only what really went out can be answered
   }
   /** `seen` for one picture also answers the ones before it. */
   #seen(number) {
@@ -189,8 +192,8 @@ class Session extends EventEmitter {
       if (dx || dy) this.#sink.scroll(dx, dy);
     } else if (t === "key" && message.down === true && typeof message.key === "string") {
       if (this.#sink.key(message.key, true) !== false) this.#held.set(held, () => this.#sink.key(message.key, false));
-    } else if (t === "text" && typeof message.text === "string" && message.text.length <= 2 * TEXT && [...message.text].length <= TEXT) this.#sink.text(message.text);
-    else if (t === "action" && ["lock", "sleep"].includes(message.action)) { this.#releaseAll(); this.#act(message.action); }
+    } else if (t === "text" && typeof message.text === "string" && message.text.length <= 2 * TEXT && [...message.text].length <= TEXT) this.#type(message.text, now);
+    else if (t === "action" && ["lock", "sleep"].includes(message.action)) { this.#letGo(); this.#act(message.action); }
   }
   #move({ x, y }) {
     if (!isNumber(x) || !isNumber(y)) return;
@@ -198,7 +201,20 @@ class Session extends EventEmitter {
     if (screen) this.#sink.move(...onDesktop(this.#source.layout?.() ?? all, screen, x, y));
   }
   #release(what) { const up = this.#held.get(what); this.#held.delete(what); up?.(); }
-  #releaseAll() { for (const what of [...this.#held.keys()]) this.#release(what); }
+  /** Every key and button is up, and a text that is still being typed stops. */
+  #letGo() {
+    for (const what of [...this.#held.keys()]) this.#release(what);
+    this.#texts = [];
+    this.#sink.rest?.();
+  }
+  /** At most 4000 characters wait to be typed; what goes beyond is ignored whole, like a text that is too long. */
+  #type(text, now) {
+    const signs = [...text];
+    this.#texts = this.#texts.filter((one) => one.until > now);
+    if (this.#texts.reduce((sum, one) => sum + one.length, signs.length) > TEXTS) return;
+    this.#texts.push({ length: signs.length, until: Math.max(now, this.#texts.at(-1)?.until ?? 0) + typing(signs) });
+    this.#sink.text(text);
+  }
   #giveClipboard() {
     const text = this.#clipboard.read();
     try { this.#line.send({ t: "clipboard", text }); } catch { this.#line.send({ t: "clipboard", text: "" }); } // longer than a message may be

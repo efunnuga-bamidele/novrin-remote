@@ -5,16 +5,16 @@ const tls = require("node:tls");
 const { Line } = require("../protocol/line");
 const { isAllowed, plain } = require("../protocol/networks");
 
-const LIMITS = { early: 10_000, waiting: 8, perSecond: 4 };
+const LIMITS = { early: 10_000, waiting: 8, perAddress: 3, perSecond: 4 };
 
 /**
  * `greet(line)` gets every new connection; line.welcomed() frees its place among the strangers.
  * `peerOf` gives the address of the caller as the system knows it (for tests).
  */
 function createDoor({ identity, greet, limits, times, peerOf = (socket) => socket.remoteAddress }) {
-  const { early, waiting: most, perSecond } = { ...LIMITS, ...limits };
+  const { early, waiting: most, perAddress, perSecond } = { ...LIMITS, ...limits };
   const secureContext = tls.createSecureContext({ key: identity.key, cert: identity.cert, minVersion: "TLSv1.2" });
-  const waiting = new Set(), lines = new Set(), knocks = new Map();
+  const waiting = new Map(), lines = new Set(), knocks = new Map();
 
   function mayKnock(address) {
     const now = Date.now(), recent = (knocks.get(address) ?? []).filter((at) => now - at < 1000);
@@ -24,9 +24,9 @@ function createDoor({ identity, greet, limits, times, peerOf = (socket) => socke
     return true;
   }
   const server = net.createServer((raw) => {
-    const address = peerOf(raw);
+    const address = peerOf(raw), caller = plain(address); // one caller alone must not take every place
     raw.on("error", () => {});
-    if (!isAllowed(address) || !mayKnock(plain(address)) || waiting.size >= most) return raw.destroy();
+    if (!isAllowed(address) || !mayKnock(caller) || waiting.size >= most || [...waiting.values()].filter((one) => one === caller).length >= perAddress) return raw.destroy();
     const socket = new tls.TLSSocket(raw, { isServer: true, secureContext });
     socket.disableRenegotiation();
     const line = new Line(socket, { early: true, times });
@@ -34,7 +34,7 @@ function createDoor({ identity, greet, limits, times, peerOf = (socket) => socke
     const timer = setTimeout(() => line.cut(), early);
     line.welcomed = () => { leave(); line.open(); };
     line.on("close", () => { leave(); lines.delete(line); });
-    waiting.add(line);
+    waiting.set(line, caller);
     lines.add(line);
     greet(line);
   });
