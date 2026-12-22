@@ -86,13 +86,16 @@ class HelperSink extends EventEmitter {
   }
   key(code, down) {
     const at = keyCode(this.#platform, code);
-    return at !== undefined && this.#write(LINE.key(at, down), !down);
+    return at !== undefined && (this.#write(LINE.key(at, down), !down) || null);
   }
+  get slow() { return this.#platform === "linux"; }
   text(text) {
     const press = (code) => LINE.key(keyCode(this.#platform, code), true) + LINE.key(keyCode(this.#platform, code), false);
     const signs = [...text.replace(/\r\n?/g, "\n")].filter((sign) => /[\n\t]|[^\p{Cc}\p{Cs}]/u.test(sign));
-    if (!signs.length || !this.#write(signs.map((sign) => (sign === "\n" ? press("Enter") : sign === "\t" ? press("Tab") : LINE.sign(sign.codePointAt(0)))).join(""))) return;
-    this.#typed = this.#platform === "linux";
+    if (!signs.length) return true;
+    if (!this.#write(signs.map((sign) => (sign === "\n" ? press("Enter") : sign === "\t" ? press("Tab") : LINE.sign(sign.codePointAt(0)))).join(""))) return false;
+    this.#typed = this.slow;
+    return true;
   }
   /** Nobody wants to have typed later what cannot be typed now. Letting go always goes in. After a refusal nothing goes in until all is typed: an Enter would run a command that lost its end. */
   #write(lines, always = false) {
