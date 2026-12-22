@@ -52,6 +52,7 @@ public protocol ScreenSource: Sendable {
     func changes() -> AsyncStream<ScreenChange>
     /// Starts, or goes on in another way. The pointer is part of the picture.
     func start(_ setup: CaptureSetup, deliver: @escaping @Sendable (any Shot) -> Void) async throws
+    /// Also ends a start that is still on its way: nothing may run after it, however late that start comes through.
     func stop() async
 }
 

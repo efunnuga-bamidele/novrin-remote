@@ -56,7 +56,7 @@ enum Parts {
 /// Sends pictures of one screen: never more than two unanswered, always the newest, only what changed.
 actor Streamer {
     struct Wish: Equatable { let screen: ScreenInfo, index: Int, side, quality, fps: Int }
-    private let source: any ScreenSource
+    private let source: any ScreenSource, limit: Double
     private let began = ContinuousClock.now
     private let send: @Sendable (Frame) -> Void
     private let newest = OSAllocatedUnfairLock<(shot: any Shot, screen: String)?>(initialState: nil)
@@ -66,15 +66,19 @@ actor Streamer {
     private var number: UInt32 = 0, unanswered: [(number: UInt32, sent: ContinuousClock.Instant)] = []
     private var sentAt = ContinuousClock.now - .seconds(60), restarted = ContinuousClock.now - .seconds(60), timer: Task<Void, Never>?
 
-    init(_ source: any ScreenSource, send: @escaping @Sendable (Frame) -> Void) { (self.source, self.send) = (source, send) }
+    private var turn = 0
+
+    init(_ source: any ScreenSource, limit: Double = Timing().capture, send: @escaping @Sendable (Frame) -> Void) { (self.source, self.limit, self.send) = (source, limit, send) }
 
     private var setup: CaptureSetup? {
         guard let w = wish, !failed else { return nil }
         let (width, height) = Parts.fit(w.screen, side: w.side, scale: pace.scale)
         return CaptureSetup(screen: w.screen.id, width: width, height: height, fps: pace.fps)
     }
-    /// Shows this, or nothing. False when the source cannot.
-    func show(_ w: Wish?) async -> Bool {
+    /// Shows this, or nothing. False when the source cannot. Of two that overtook each other the one with the higher `turn` counts.
+    func show(_ w: Wish?, turn: Int = .max) async -> Bool {
+        guard turn >= self.turn else { return true }
+        self.turn = turn
         if w?.quality != wish?.quality || w?.fps != wish?.fps, let w { pace = Pace(quality: w.quality, fps: w.fps) }
         let other = w?.screen.id != wish?.screen.id
         wish = w
@@ -98,7 +102,7 @@ actor Streamer {
         return !failed
     }
     /// Starting and stopping take time; one at a time, until what runs is what is wanted now.
-    /// Everybody waits until then: the source must be free when the next session begins.
+    /// Everybody waits until then: the source must be free when the next session begins. One that never answers is given up.
     private func settle() async {
         guard !settling else { return await withCheckedContinuation { settled.append($0) } }
         settling = true
@@ -107,23 +111,26 @@ actor Streamer {
             let want = setup
             if let want {
                 do {
-                    try await source.start(want) { [weak self, newest] shot in
-                        let first = newest.withLock { n in defer { n = (shot, want.screen) }; return n == nil }
-                        if first { Task { await self?.take() } }
+                    try await within(limit) { [weak self, newest, source] in
+                        try await source.start(want) { [weak self] shot in
+                            let first = newest.withLock { n in defer { n = (shot, want.screen) }; return n == nil }
+                            if first { Task { await self?.take() } }
+                        }
                     }
-                } catch { failed = true; await source.stop(); running = nil; continue }
-            } else { await source.stop() }
+                } catch { failed = true; await stop(); running = nil; continue }
+            } else { await stop() }
             running = want
         }
     }
+    private func stop() async { try? await within(limit) { [source] in await source.stop() } }
     private func take() {
         guard let new = newest.withLock({ n in defer { n = nil }; return n }), wish?.screen.id == new.screen else { return }
         pending = new.shot
         pump()
     }
-    func seen(_ n: UInt32) async {
+    func seen(_ n: UInt32, at now: ContinuousClock.Instant) async {
         guard let i = unanswered.firstIndex(where: { $0.number == n }) else { return }
-        pace.answered(sent: unanswered[i].sent, now: .now)
+        pace.answered(sent: unanswered[i].sent, now: now)
         unanswered.removeFirst(i + 1)
         await settle()
         pump()

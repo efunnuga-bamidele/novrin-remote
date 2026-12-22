@@ -11,7 +11,7 @@ public enum Problem: LocalizedError, Equatable, Sendable {
     /// The other side says that something went wrong there, perhaps with its own words.
     case hostTrouble(String?)
     case badAddress, badCode, badMAC
-    case keychain, notSaved, certificate, portTaken, tooLong, notAllowed
+    case keychain, notSaved, certificate, portTaken, cannotListen, tooLong, notAllowed
 
     init(code: String, words: String?) {
         self = switch code {
@@ -48,6 +48,7 @@ public enum Problem: LocalizedError, Equatable, Sendable {
         case .notSaved: "The changes could not be saved on this Mac."
         case .certificate: "The certificate of this Mac could not be made."
         case .portTaken: "This Mac cannot listen: another program already uses the port."
+        case .cannotListen: "This Mac cannot listen for your devices at the moment. Novrin Remote tries again by itself."
         case .tooLong: "This text is too long to send."
         case .notAllowed: "This device does not have the right to do that."
         }

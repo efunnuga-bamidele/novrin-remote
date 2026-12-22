@@ -8,10 +8,31 @@ public struct Timing: Sendable {
     var beforeWelcome = 10.0, ping = 5.0, dead = 15.0, codeLives = 600.0, localWins = 1.0
     var connect = 8.0, reconnect = 60.0, again = 0.5, wake = 90.0, wakePause = 1.0, look = 1.0
     var moves = 0.008, mend = 1.0, helper = 5.0
+    /// `capture`: how long starting and stopping the pictures may take. `typingPause`: what ends a gap in the typing. `closing`: how long the lock or sleep of this computer may take to show.
+    var capture = 3.0, typingPause = 1.0, closing = 3.0
+    /// The pauses before listening is tried again; the last one repeats.
+    var listenAgain = [1.0, 2, 5, 15, 30]
     public init() {}
 }
 
 func seconds(since t: ContinuousClock.Instant) -> Double { (ContinuousClock.now - t) / .seconds(1) }
+
+struct TimedOut: Error {}
+/// Waits for this, but not longer. What takes longer goes on by itself, and nobody hears how it ended.
+func within(_ s: Double, _ work: @escaping @Sendable () async throws -> Void) async throws {
+    try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, any Error>) in
+        let waiting = OSAllocatedUnfairLock<CheckedContinuation<Void, any Error>?>(initialState: c)
+        @Sendable func answer(_ e: (any Error)?) {
+            let c = waiting.withLock { w in defer { w = nil }; return w }
+            if let e { c?.resume(throwing: e) } else { c?.resume() }
+        }
+        let late = Task { try? await Task.sleep(for: .seconds(s)); answer(TimedOut()) }
+        Task {
+            do { try await work(); answer(nil) } catch { answer(error) }
+            late.cancel()
+        }
+    }
+}
 
 /// One TLS connection that carries frames. It answers pings itself. Whoever reads decides how fast more comes in.
 final class Channel: Sendable {

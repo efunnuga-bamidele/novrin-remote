@@ -36,6 +36,8 @@ public struct PastConnection: Codable, Sendable, Equatable, Identifiable {
     public let onlyWake: Bool
     public let began: Date
     public var ended: Date?
+    /// The id of the device. Lists of earlier versions do not have it.
+    var device: String?
 }
 public struct WakeTarget: Codable, Sendable, Equatable { public let name, mac: String }
 public struct OpenCode: Sendable, Equatable {
@@ -63,27 +65,48 @@ public actor RemoteHost {
             (self.screen, self.input, self.clipboard, self.indicator, self.magic, self.known) = (screen, input, clipboard, indicator, magic, known)
         }
     }
+    /// Places for connections that did not say yet who they are.
+    struct Room {
+        let most: Int
+        private var all: [Peer: Int] = [:]
+        init(_ most: Int) { self.most = most }
+        var count: Int { all.values.reduce(0, +) }
+        mutating func enter(_ p: Peer) -> Bool {
+            guard count < most, all[p, default: 0] < RemoteHost.mostOfOne else { return false }
+            all[p, default: 0] += 1
+            return true
+        }
+        mutating func leave(_ p: Peer) { if let n = all[p] { all[p] = n > 1 ? n - 1 : nil } }
+    }
     private struct Kept: Codable, Sendable { var on = false, devices: [Device] = [], past: [PastConnection] = [], targets: [WakeTarget] = [] }
-    static let mostWaiting = 8, perSecond = 4, mostTries = 5, mostPast = 200, mostTargets = 32, mostHelping = 8
+    static let mostWaiting = 8, mostStrangers = 4, mostOfOne = 3, perSecond = 4, mostTries = 5, mostPast = 200, mostTargets = 32, mostHelping = 8
 
     public nonisolated let updates: AsyncStream<Status>
+    /// Files that could not be understood at the start. They were kept under these names, and the devices have to pair again.
+    public nonisolated let damaged: [URL]
     private let publish: AsyncStream<Status>.Continuation
     private let store: JSONStore<Kept>, parts: Parts, name: String, port: Int, timing: Timing, onlyThisMac: Bool
-    private let allows: @Sendable (Peer) -> Bool
+    private let allows: @Sendable (Peer) -> Bool, caller: @Sendable (NWEndpoint) -> Peer?
     private var kept = Kept()
     private var identity: HostIdentity?, listener: NWListener?, problem: Problem?, listening: Int?
+    /// `wanted`: from `resume` or `turnOn` until `stop`. `failures`: since it listened last.
+    private var wanted = false, failures = 0, retry: Task<Void, Never>?
     private var code: OpenCode?, tries = 0
-    private var waiting = 0, helping = 0, recent: [Peer: [ContinuousClock.Instant]] = [:], open: [ObjectIdentifier: Channel] = [:]
+    /// Callers that are not from home are only told so, and never take a place of the others.
+    private(set) var waiting = Room(mostWaiting), strangers = Room(mostStrangers)
+    private var helping = 0, recent: [Peer: [ContinuousClock.Instant]] = [:], open: [ObjectIdentifier: Channel] = [:]
     private var current: HostSession?, viewer: ConnectedViewer?, lastWake: ContinuousClock.Instant?
 
     public init(folder: AppFolder, name: String, parts: Parts, port: Int = Address.usualPort) throws { try self.init(folder: folder, name: name, parts: parts, port: port, timing: Timing(), onlyThisMac: false) { $0.isHome } }
     /// To try things out: a free port that only this Mac itself can reach.
     public init(onlyThisMac folder: AppFolder, name: String, parts: Parts) throws { try self.init(folder: folder, name: name, parts: parts, port: 0, timing: Timing(), onlyThisMac: true) { $0.isHome } }
-    init(folder: AppFolder, name: String, parts: Parts, port: Int, timing: Timing, onlyThisMac: Bool, allows: @escaping @Sendable (Peer) -> Bool) throws {
+    init(folder: AppFolder, name: String, parts: Parts, port: Int, timing: Timing, onlyThisMac: Bool, allows: @escaping @Sendable (Peer) -> Bool, caller: @escaping @Sendable (NWEndpoint) -> Peer? = { Peer($0) }) throws {
         (updates, publish) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         store = JSONStore(folder: folder, name: "host.json")
-        (self.parts, self.name, self.port, self.timing, self.onlyThisMac, self.allows) = (parts, name, port, timing, onlyThisMac, allows)
-        if case .value(let k) = try store.load() { kept = k }
+        (self.parts, self.name, self.port, self.timing, self.onlyThisMac, self.allows, self.caller) = (parts, name, port, timing, onlyThisMac, allows, caller)
+        var aside: [URL] = []
+        switch try store.load() { case .value(let k): kept = k; case .damaged(let at): aside = [at]; case .missing: break }
+        damaged = aside + [HostIdentity.setAsideDamaged(in: folder)].compactMap(\.self)
     }
 
     public var status: Status {
@@ -99,18 +122,35 @@ public actor RemoteHost {
     // MARK: for the owner
 
     /// After the start of the app: listens only when the owner had turned it on.
-    public func resume() { if kept.on { listen() }; tell() }
+    public func resume() { if kept.on { wanted = true; listen() }; tell() }
     public func turnOn() throws {
+        let before = kept.on
         kept.on = true
-        do { try save() } catch { kept.on = listening != nil; tell(); throw error }
+        do { try save() } catch { kept.on = before; tell(); throw error }
+        wanted = true
         listen()
         tell()
     }
-    public func turnOff() async throws { kept.on = false; await stop(); try save() }
+    /// Written down first: ending a connection takes a moment, and the app may quit meanwhile.
+    public func turnOff() async throws {
+        kept.on = false
+        let saved = Result { try save() }
+        await stop()
+        try saved.get()
+    }
+    /// After sleep and when the network changed: when it should listen but does not, it tries at once and not only after the next pause.
+    public func again() {
+        guard kept.on, wanted, listener == nil else { return }
+        failures = 0
+        listen()
+        tell()
+    }
     /// Ends everything but stays turned on for next time. Has to be waited for before the app quits.
     public func stop() async {
         listener?.cancel()
-        (listener, listening, code) = (nil, nil, nil)
+        retry?.cancel()
+        (listener, listening, code, problem, retry, wanted, failures) = (nil, nil, nil, nil, nil, false, 0)
+        tell()
         await current?.end("off")
         open.values.forEach { $0.cancel() }
         tell()
@@ -128,13 +168,15 @@ public actor RemoteHost {
     public func set(_ rights: Set<Right>, for id: String) async throws {
         guard let i = kept.devices.firstIndex(where: { $0.id == id }) else { return }
         kept.devices[i].rights = rights
+        let saved = Result { try save() }
         if current?.deviceID == id { await current?.set(rights) }
-        try save()
+        try saved.get()
     }
     public func remove(_ id: String) async throws {
         kept.devices.removeAll { $0.id == id }
+        let saved = Result { try save() }
         if current?.deviceID == id { await current?.end("removed") }
-        try save()
+        try saved.get()
     }
     public func removeTarget(_ mac: String) throws { kept.targets.removeAll { $0.mac == mac }; try save() }
     public func send(clipboard text: String) async throws { try await current?.send(clipboard: text) }
@@ -142,8 +184,9 @@ public actor RemoteHost {
     // MARK: listening
 
     private func listen() {
+        retry?.cancel()
+        retry = nil
         guard listener == nil else { return }
-        problem = nil
         do {
             let me = try identity ?? HostIdentity.load(from: store.folder)
             identity = me
@@ -154,13 +197,25 @@ public actor RemoteHost {
             l.stateUpdateHandler = { [weak self, weak l] s in Task { if let l { await self?.listener(l, s) } } }
             listener = l
             l.start(queue: DispatchQueue(label: "org.novrin.remote.listener"))
-        } catch { problem = error as? Problem ?? .certificate }
+        } catch { failed(error is NWError ? Self.why(error) : error as? Problem ?? .certificate) }
     }
+    static func why(_ e: any Error) -> Problem { if case .posix(.EADDRINUSE) = e as? NWError { .portTaken } else { .cannotListen } }
+    /// Tries again for as long as the owner wants it.
+    private func failed(_ p: Problem) {
+        problem = p
+        let pause = timing.listenAgain[min(failures, timing.listenAgain.count - 1)]
+        failures += 1
+        retry = Task { [weak self] in try? await Task.sleep(for: .seconds(pause)); if !Task.isCancelled { await self?.retried() } }
+    }
+    private func retried() { if kept.on, wanted, listener == nil { listen(); tell() } }
     private func listener(_ l: NWListener, _ s: NWListener.State) {
         guard l === listener else { return }
         switch s {
-        case .ready: listening = l.port.map { Int($0.rawValue) }
-        case .failed, .waiting: l.cancel(); (listener, listening, problem) = (nil, nil, .portTaken)
+        case .ready: (listening, problem, failures) = (l.port.map { Int($0.rawValue) }, nil, 0)
+        case .failed(let e), .waiting(let e):
+            l.cancel()
+            (listener, listening) = (nil, nil)
+            failed(Self.why(e))
         default: return
         }
         tell()
@@ -169,19 +224,20 @@ public actor RemoteHost {
     private func came(_ c: NWConnection) async {
         let now = ContinuousClock.now
         recent = recent.compactMapValues { t in let left = t.filter { now - $0 < .seconds(1) }; return left.isEmpty ? nil : left }
-        guard listener != nil, let peer = Peer(c.endpoint), waiting < Self.mostWaiting, recent[peer, default: []].count < Self.perSecond else { return c.cancel() }
+        guard listener != nil, let peer = caller(c.endpoint), recent[peer, default: []].count < Self.perSecond else { return c.cancel() }
+        let isHome = allows(peer)
+        guard isHome ? waiting.enter(peer) : strangers.enter(peer) else { return c.cancel() }
         recent[peer, default: []].append(now)
         let channel = Channel(c, FrameReader(total: 4096)), id = ObjectIdentifier(channel)
         open[id] = channel
-        waiting += 1
         let late = channel.cancel(after: timing.beforeWelcome)
         var counted = true
         /// From now on it is no longer one of the unknown ones.
-        func known() { if counted { counted = false; waiting -= 1; late.cancel() } }
+        func known() { if counted { counted = false; if isHome { waiting.leave(peer) } else { strangers.leave(peer) }; late.cancel() } }
         defer { known(); open[id] = nil }
         do {
             try await channel.start()
-            guard allows(peer) else { throw Refusal.notHome }
+            guard isHome else { throw Refusal.notHome }
             while true {
                 let m = try await channel.nextMessage()
                 switch m.t {
@@ -228,10 +284,15 @@ public actor RemoteHost {
             await old.end("taken_over")
             if current === old { current = nil }
         }
-        // the owner may have removed it, or changed its rights, in the meantime
-        guard listener != nil, let now = kept.devices.first(where: { $0.id == device.id }) else { throw Refusal.unauthorized }
-        await new.start(with: now.rights)
-        guard current == nil else { throw Refusal.busy }
+        // the owner may remove it, or change its rights, during every wait: after the last one everything still has to be so
+        var given: Set<Right>?
+        while true {
+            guard listener != nil, let now = kept.devices.first(where: { $0.id == device.id }) else { throw Refusal.unauthorized }
+            guard current == nil else { throw Refusal.busy }
+            if given == now.rights { break }
+            given = now.rights
+            await new.start(with: now.rights)
+        }
         current = new
         let v = ConnectedViewer(deviceID: device.id, name: device.name, kind: device.kind, since: .now)
         viewer = v
@@ -253,7 +314,9 @@ public actor RemoteHost {
         ended(id)
     }
     private func began(_ d: Device, onlyWake: Bool) -> UUID {
-        let p = PastConnection(id: UUID(), name: d.name, kind: d.kind, onlyWake: onlyWake, began: .now)
+        let p = PastConnection(id: UUID(), name: d.name, kind: d.kind, onlyWake: onlyWake, began: .now, device: d.id)
+        // or a device that wakes others often would push everybody else out of the list
+        if onlyWake { kept.past.removeAll { $0.onlyWake && $0.ended != nil && $0.device == d.id } }
         kept.past = Array(([p] + kept.past).prefix(Self.mostPast))
         try? save()
         return p.id
