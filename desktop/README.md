@@ -18,7 +18,7 @@ See, control and wake your own computers from your other devices. Off until its 
 - Text is typed through the keyboard layout in use, as GNOME, X11 or `/etc/default/keyboard` tell it. Where none of them does, an American keyboard is assumed and other layouts get wrong letters. Caps Lock at the computer turns letters around.
 - Characters that are not on the layout (é on an American keyboard, emoji) are typed with Ctrl+Shift+U. Only programs with GTK or IBus understand that; in others, such as many Qt programs and terminals, a "u" with digits or nothing appears. Send such text with the clipboard instead.
 - The app cannot tell the viewer's input from that of somebody at the computer, so **the person at the computer does not win by typing**. Disconnect always works.
-- Locking is noticed only where the desktop tells systemd (GNOME and KDE do). Elsewhere the lock screen can be seen and typed into like any other screen.
+- Locking is noticed only where the desktop tells systemd (GNOME and KDE do). Elsewhere systemd answers "not locked", and the lock screen can be seen and typed into like any other screen. Where systemd gives no answer at all, the app takes the computer for locked.
 
 ## Not tried yet
 

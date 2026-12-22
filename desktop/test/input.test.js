@@ -183,3 +183,50 @@ test("lock and sleep are fixed commands, and the lock is watched", async () => {
   linux.stop();
   await wait(0);
 });
+
+test("Linux: start() waits for the first answer, and what cannot be found out is unknown, never open", async (t) => {
+  let answer = "no";
+  const lock = new LinuxLock({ env: { XDG_SESSION_ID: "3" }, limit: 20, run: async () => (typeof answer === "function" ? answer() : answer) }), told = [], now = () => [lock.locked(), lock.unknown];
+  t.after(() => lock.stop());
+  lock.on("change", () => told.push(now()));
+  assert.deepEqual(now(), [true, true], "nobody has asked yet");
+  const started = lock.start();
+  assert.deepEqual(now(), [true, true], "asked, but not answered");
+  await started;
+  assert.deepEqual([now(), told], [[false, false], [[false, false]]]);
+  for (const [name, bad] of Object.entries({ "no LockedHint": "", nonsense: "maybe", constructor: "constructor", error: () => { throw new Error("Failed to connect to bus"); }, timeout: () => new Promise(() => {}) })) {
+    answer = "no"; await lock.start();
+    answer = bad; await lock.start();
+    assert.deepEqual(now(), [true, true], name);
+  }
+  answer = "yes"; await lock.start();
+  assert.deepEqual(now(), [true, false]);
+  answer = "no"; await lock.start();
+  lock.stop();
+  assert.deepEqual(now(), [true, true], "an old answer does not count for the next time");
+});
+
+test("Linux: an error while the host is on makes it unknown, with an event", { timeout: 10000 }, async (t) => {
+  let works = true;
+  const lock = new LinuxLock({ env: { XDG_SESSION_ID: "3" }, run: async () => { if (!works) throw new Error("gone"); return "no"; } }), told = [];
+  t.after(() => lock.stop());
+  await lock.start();
+  lock.on("change", () => told.push([lock.locked(), lock.unknown]));
+  works = false;
+  await until(() => told.length === 1, "told", 4000);
+  works = true;
+  await until(() => told.length === 2, "told again", 4000);
+  assert.deepEqual(told, [[true, true], [false, false]]);
+});
+
+test("Windows: known as soon as it has answered, unknown until then", async () => {
+  let state = "unknown";
+  const power = Object.assign(new EventEmitter(), { getSystemIdleState: () => state }), lock = new WindowsLock({ powerMonitor: power }), told = [], now = () => [lock.locked(), lock.unknown];
+  lock.on("change", () => told.push(now()));
+  await lock.start();
+  assert.deepEqual([now(), told], [[true, true], []]);
+  state = "idle"; await lock.start();
+  assert.deepEqual(now(), [false, false]);
+  power.emit("lock-screen");
+  assert.deepEqual([now(), told], [[true, false], [[false, false], [true, false]]]);
+});
