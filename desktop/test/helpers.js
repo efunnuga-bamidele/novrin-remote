@@ -3,7 +3,9 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const temporary = (t) => { const folder = fs.mkdtempSync(path.join(os.tmpdir(), "novrin-remote-test-")); t.after(() => fs.rmSync(folder, { recursive: true, force: true })); return folder; };
+/** Removed when the test file is through: a host that closes later still writes its last connection. */
+const folders = [], temporary = () => { const folder = fs.mkdtempSync(path.join(os.tmpdir(), "novrin-remote-test-")); folders.push(folder); return folder; };
+process.on("exit", () => { for (const folder of folders) fs.rmSync(folder, { recursive: true, force: true }); });
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 async function until(check, what = String(check), limit = 3000) {
   for (const end = Date.now() + limit; Date.now() < end; await wait(5)) { const value = await check(); if (value) return value; }

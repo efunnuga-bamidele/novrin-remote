@@ -8,7 +8,7 @@
   "private": true,
   "scripts": {
     "test": "node --test test/*.test.js",
-    "try:engine": "electron scripts/try-engine.js --use-mock-keychain"
+    "try:engine": "node scripts/hidden.js try-engine.js"
   },
   "devDependencies": {
     "electron": "^39.8.10",

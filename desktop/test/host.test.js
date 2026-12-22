@@ -384,3 +384,31 @@ test("a computer that does not let the app move and type says so, and only to a 
   await until(() => states(line).length === 6);
   assert.deepEqual(states(line), [{ t: "state", state: "open" }, { t: "state", state: "locked" }, { t: "state", state: "locked", input: false }, { t: "state", state: "open", input: false }, { t: "state", state: "open" }, { t: "state", state: "open", input: false }]);
 });
+
+test("until the sign is on the screen a device gets nothing and moves nothing, and without a sign it is sent away", async (t) => {
+  let shown, failed;
+  const fake = await fakeHost(t, { sign: { show: () => new Promise((yes, no) => { shown = yes; failed = no; }), hide() {} } }), device = await newDevice(t, fake);
+  const say = async () => {
+    const line = await dial(t, fake.port);
+    for (const message of [{ t: "hello", v: 1, token: device.token }, { t: "view" }, { t: "key", key: "KeyA", down: true }]) line.send(message);
+    await until(() => shown, "the sign is asked for");
+    fake.host.setRights(device.id, ["see", "control"]);
+    fake.source.emit("screens");
+    await wait(80);
+    assert.deepEqual([line.got, line.pictures, fake.source.grabs, fake.sink.did], [[], [], [], []]);
+    return line;
+  };
+  const line = await say();
+  shown();
+  await line.next("welcome");
+  assert.equal(line.got[0].t, "welcome");
+  line.send({ t: "view" });
+  await until(() => line.pictures.length, "a picture");
+  line.send({ t: "bye" });
+  await line.closed();
+  shown = null; fake.source.grabs.length = 0;
+  const other = await say();
+  failed(new Error("no window"));
+  await other.closed();
+  assert.deepEqual(other.got.map((one) => one.code), ["internal"]);
+});

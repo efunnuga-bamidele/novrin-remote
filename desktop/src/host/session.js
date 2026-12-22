@@ -29,7 +29,7 @@ const publicScreen = ({ id, name, width, height, main }) => ({ id, name, width, 
  * `clipboard`: read(), write(text). `act(name)`: lock or sleep.
  */
 class Session extends EventEmitter {
-  #line; #source; #sink; #clipboard; #act; #locked; #begun = Date.now(); #over = false;
+  #line; #source; #sink; #clipboard; #act; #locked; #begun = Date.now(); #over = false; #open = false;
   #rights; #view = null; #screen = null; #limit; #pace = new Pace(); #whole = true; #size = ""; #number = 0; #sent = new Map(); #busy = false; #round = 0; #timer = null; #last = 0;
   #held = new Map(); #told = true; #second = 0; #count = 0; #localUntil = 0;
 
@@ -43,12 +43,15 @@ class Session extends EventEmitter {
     line.on("close", () => this.#finish());
   }
   get over() { return this.#over; }
+  /** The sign is on the screen. Before this, nothing the device sends is looked at, and nothing is told to it. */
+  begin() { this.#open = true; }
 
   /* ---------------- what the host does ---------------- */
 
   setRights(rights) {
     this.#rights = new Set(rights);
     if (!this.#rights.has("control")) this.#releaseAll();
+    if (!this.#open) return; // `welcome` tells it
     this.#restart();
     this.#line.send({ t: "rights", rights: [...rights] });
     this.inputChanged();
@@ -57,6 +60,7 @@ class Session extends EventEmitter {
     if (this.#over || locked === this.#locked) return;
     this.#locked = locked;
     if (locked) this.#releaseAll();
+    if (!this.#open) return;
     this.#restart();
     this.#line.send({ t: "state", ...this.condition() });
   }
@@ -68,16 +72,16 @@ class Session extends EventEmitter {
   /** Perhaps the computer lets the app move and type now, or not any more. */
   inputChanged() {
     const told = this.#told, now = this.condition();
-    if (!this.#over && told !== this.#told) this.#line.send({ t: "state", ...now });
+    if (this.#open && !this.#over && told !== this.#told) this.#line.send({ t: "state", ...now });
   }
   screensChanged() {
-    if (this.#over) return;
+    if (this.#over || !this.#open) return;
     this.#line.send({ t: "screens", screens: this.#source.screens().map(publicScreen) });
     this.#restart();
   }
   /** Somebody at the computer itself moved the mouse or typed. */
   local() { this.#localUntil = Date.now() + LOCAL_WINS; this.#releaseAll(); }
-  sendClipboard() { if (this.#rights.has("clipboard")) this.#giveClipboard(); }
+  sendClipboard() { if (this.#open && this.#rights.has("clipboard")) this.#giveClipboard(); }
   end(why) { this.#line.end({ t: "bye", why }); this.#finish(); }
 
   #finish() {
@@ -89,7 +93,7 @@ class Session extends EventEmitter {
     this.emit("end");
   }
   #message(message) {
-    if (this.#over) return;
+    if (this.#over || !this.#open) return;
     if (INPUT.has(message.t)) this.#input(message);
     else if (message.t === "seen") this.#seen(message.number);
     else if (message.t === "view") this.#look(message);

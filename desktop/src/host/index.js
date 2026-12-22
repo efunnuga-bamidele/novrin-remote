@@ -146,13 +146,16 @@ class Host extends EventEmitter {
     session.on("end", () => this.#over(session));
     session.on("trouble", (error) => this.emit("trouble", error));
     session.on("other", (message) => this.#wakeMessage(line, message));
-    // The sign comes first. Without it nobody sees anything.
-    const shown = sign.show({ ...session.device, since: session.since });
-    Promise.resolve(shown).catch((error) => { session.end("disconnected"); this.emit("trouble", error); });
-    sink.start?.();
-    line.welcomed();
-    line.send({ t: "welcome", ...this.#self(), rights: [...device.rights], screens: source.screens().map(publicScreen), ...session.condition() });
     this.emit("change");
+    // The sign comes first. Until it is on the screen this device hears nothing, sees nothing and moves nothing.
+    Promise.resolve().then(() => sign.show({ ...session.device, since: session.since })).then(() => {
+      if (session.over) return;
+      sink.start?.();
+      session.begin();
+      line.welcomed();
+      line.send({ t: "welcome", ...this.#self(), rights: [...device.rights], screens: source.screens().map(publicScreen), ...session.condition() });
+      this.emit("change");
+    }).catch((error) => { line.end({ t: "error", code: "internal", message: new Trouble("internal").message }); this.emit("trouble", error); });
   }
   #over(session) {
     if (this.#session !== session) return;

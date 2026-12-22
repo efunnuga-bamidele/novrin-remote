@@ -3,14 +3,12 @@
 "use strict";
 const electron = require("electron");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { Host } = require("../src/host");
 const { ScreenSource } = require("../src/system/screen");
 const { Viewer } = require("../src/viewer");
 
-const { app, BrowserWindow, nativeImage, session } = electron, folder = fs.mkdtempSync(path.join(os.tmpdir(), "novrin-remote-try-"));
+const { app, BrowserWindow, nativeImage, session } = electron, folder = process.env.NOVRIN_REMOTE_TRY;
 app.commandLine.appendSwitch("use-mock-keychain");
 app.setPath("userData", path.join(folder, "electron"));
 app.setActivationPolicy?.("accessory");
@@ -76,4 +74,4 @@ async function run() {
   console.log("The engine works: one changed tile arrived.");
 }
 const limit = setTimeout(() => { console.error("Took too long"); app.exit(2); }, 50000);
-app.whenReady().then(run).then(() => 0, (error) => { console.error(error); return 1; }).then((code) => { clearTimeout(limit); fs.rmSync(folder, { recursive: true, force: true }); app.exit(code); });
+app.whenReady().then(run).then(() => 0, (error) => { console.error(error); return 1; }).then((code) => { clearTimeout(limit); app.exit(code); });
