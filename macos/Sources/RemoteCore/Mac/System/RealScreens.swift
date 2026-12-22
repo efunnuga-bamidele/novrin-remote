@@ -97,5 +97,5 @@ private final class Recorder: NSObject, Capture, SCStreamOutput, SCStreamDelegat
         guard type == .screen, let s = (info?[.status] as? Int).flatMap(SCFrameStatus.init), s == .complete || s == .started, let p = b.imageBuffer else { return }
         deliver(MacShot(buffer: p))
     }
-    func stream(_ stream: SCStream, didStopWithError e: any Error) { stopped((e as? SCStreamError)?.code == .userStopped) }
+    func stream(_ stream: SCStream, didStopWithError e: any Error) { self.stream = nil; stopped((e as? SCStreamError)?.code == .userStopped) }
 }

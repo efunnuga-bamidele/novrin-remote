@@ -291,6 +291,19 @@ extension Channel {
         #expect(try await c.picture().0.whole)
         await r.host.stop()
     }
+    @Test func aRemovedDeviceWakesNothingMore() async throws {
+        let r = try await Rig(), d = try await r.paired(), (c, _) = try await r.session(d.token, ["for": "wake"])
+        let id = try #require(await r.host.status.devices.first?.id)
+        try await r.host.remove(id)
+        c.send(Message("remember", ["name": "PC", "mac": "aa:bb:cc:dd:ee:02"]))
+        c.send(Message("wake", ["mac": "aa:bb:cc:dd:ee:01"]))
+        var heard: [String] = []
+        while heard.allSatisfy({ $0 == "bye" }), let m = try? await c.nextMessage() { heard.append(m.t) }
+        #expect(heard.isEmpty || heard == ["bye"], "its line is closed")
+        #expect(r.notes.packets.withLock { $0.isEmpty })
+        #expect(await r.host.status.wakeTargets.isEmpty)
+        await r.host.stop()
+    }
     @Test func wakesOnlyKnownComputers() async throws {
         let r = try await Rig { $0.wakePause = 0.3 }, d = try await r.paired()
         let (c, w) = try await r.session(d.token, ["for": "wake"])
