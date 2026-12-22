@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -16,6 +17,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import org.novrin.remote.core.HostSystem
 import org.novrin.remote.core.Problem
 import org.novrin.remote.data.Computer
@@ -39,10 +43,13 @@ class RemoteActions(
     val wake: (String) -> Unit = {},
     val stopWaking: (String) -> Unit = {},
     val closeWake: (String) -> Unit = {},
+    val changeAddress: suspend (id: String, typed: String) -> Unit = { _, _ -> },
+    /** Looks at the computers until it is cancelled. */
+    val watch: suspend () -> Unit = {},
 ) {
     constructor(m: RemoteModel) : this(
         m::pair, m::pairLink, m::ask, m::yes, m::askedIsDone, m::failureIsRead, m::pairedIsRead, m::troubleIsRead,
-        m::rename, m::forget, m::remember, m::wake, m::stopWaking, m::closeWake,
+        m::rename, m::forget, m::remember, m::wake, m::stopWaking, m::closeWake, m::changeAddress, m::watch,
     )
 }
 
@@ -80,6 +87,7 @@ fun RemoteScreens(state: RemoteState, actions: RemoteActions, about: About, star
             } } }
         }
         else -> NovrinScaffoldWithTitle(if (all.isNullOrEmpty()) "Novrin Remote" else "My computers", settings = { go(Nav(Page.Settings)) }) {
+            WhileSeen(actions.watch)
             Box(Modifier.imePadding()) {
                 if (all != null) BoxWithConstraints {
                     val two = hasTwoColumns(maxWidth.value, LocalDensity.current.fontScale)
@@ -89,7 +97,7 @@ fun RemoteScreens(state: RemoteState, actions: RemoteActions, about: About, star
                         else {
                             all.chunked(if (two) 2 else 1).forEach { row ->
                                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    row.forEach { c -> key(c.id) { Box(Modifier.weight(1f)) { ComputerCard(c, all, state.wakes[c.id], actions, go) { asking = it } } } }
+                                    row.forEach { c -> key(c.id) { Box(Modifier.weight(1f)) { ComputerCard(c, all, state.reach[c.id], state.wakes[c.id], actions, go) { asking = it } } } }
                                     if (two && row.size == 1) Spacer(Modifier.weight(1f))
                                 }
                             }
@@ -100,6 +108,14 @@ fun RemoteScreens(state: RemoteState, actions: RemoteActions, about: About, star
             }
         }
     }
+}
+
+/** Runs [work] while this is on the screen, and not while the app is in the background. */
+@Composable
+private fun WhileSeen(work: suspend () -> Unit) {
+    val life = LocalLifecycleOwner.current
+    val newest by rememberUpdatedState(work)
+    LaunchedEffect(life) { life.repeatOnLifecycle(Lifecycle.State.STARTED) { newest() } }
 }
 
 @Composable
@@ -142,17 +158,37 @@ private val HostSystem.words get() = when (this) {
     HostSystem.Mac -> "Mac"; HostSystem.Windows -> "Windows"; HostSystem.Linux -> "Linux"; HostSystem.Waker -> "Waker: wakes your other computers"; HostSystem.Unknown -> "Computer"
 }
 
+private class CardState(val words: String, val glyph: Glyph, val colour: Color, val why: String? = null)
+
+/** What is known, and no more: from here, asleep, off and "not turned on in Novrin Remote" look the same. */
+private fun state(c: Computer, reach: Reach?): CardState {
+    // A look at an address that it no longer has says nothing
+    val seen = reach?.takeIf { it.address == c.address } ?: return CardState("Looking", Glyph.Refresh, NovrinColors.Unknown)
+    val problem = seen.problem ?: return CardState("Ready", Glyph.Check, NovrinColors.Ok)
+    return if (problem == Problem.NotReached && c.system != HostSystem.Waker && c.mac.isNotEmpty()) CardState(
+        "Asleep or off", Glyph.Unknown, NovrinColors.Unknown,
+        "It does not answer. If it is on, look whether Novrin Remote is turned on there, and whether this device is in the same network or in your VPN.",
+    )
+    else CardState("Not reached", Glyph.Warning, NovrinColors.Attention, problem.words)
+}
+
 @Composable
-private fun ComputerCard(c: Computer, all: List<Computer>, wake: Waked?, actions: RemoteActions, go: (Nav) -> Unit, ask: (CardQuestion) -> Unit) = Pane {
+private fun ComputerCard(c: Computer, all: List<Computer>, reach: Reach?, wake: Waked?, actions: RemoteActions, go: (Nav) -> Unit, ask: (CardQuestion) -> Unit) = Pane {
     val isWaker = c.system == HostSystem.Waker
+    val state = if (c.forgotUs) null else state(c, reach)
     Row(Modifier.semantics(mergeDescendants = true) {}, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Emblem(if (isWaker) MiniEmblem.Waker else MiniEmblem.Computer, size = 40.dp.withLetters)
         Column(Modifier.weight(1f)) {
             Text(c.name, Modifier.semantics { heading() }, style = NovrinType.TileValue)
             Note(c.system.words)
             Note(c.address.label)
+            if (state != null) Row(Modifier.padding(top = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                GlyphIcon(state.glyph, size = 18.dp.withLetters, color = state.colour)
+                Text(state.words, style = NovrinType.BodyStrong)
+            }
         }
     }
+    state?.why?.let { Note(it) }
     if (c.forgotUs) Trouble(Problem.Unauthorized.words, Modifier.padding(vertical = 4.dp))
     Chips {
         if (c.forgotUs) CardChip("Pair again", "Pair again with ${c.name}") { go(Nav(Page.PairAgain, c.id)) }
@@ -165,6 +201,7 @@ private fun ComputerCard(c: Computer, all: List<Computer>, wake: Waked?, actions
             }
         }
         CardChip("Rename", "Rename ${c.name}") { ask(CardQuestion.Rename(c)) }
+        CardChip("Change address", "Change the address of ${c.name}") { ask(CardQuestion.ChangeAddress(c)) }
         CardChip("Forget", "Forget ${c.name}") { ask(CardQuestion.Forget(c)) }
     }
     if (wake != null) WakeSteps(c, wake, actions)

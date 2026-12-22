@@ -87,6 +87,41 @@ class ComputersTest {
         assertTrue("$id.token" in files())
     }
 
+    @Test fun `a look says nothing to the computer and tells what answers`(): Unit = test {
+        val all = computers()
+        val c = paired(all)
+        assertEquals(null, all.look(id))
+        assertEquals(null, host.next().readAny(), "not one message")
+        host.close()
+        assertEquals(Problem.NotReached, all.look(id))
+        FakeHost(port = host.address.port).use { assertEquals(Problem.OtherCertificate, all.look(id)) }
+        assertEquals(listOf(c), all.list.value)
+        assertTrue("$id.token" in files())
+    }
+
+    @Test fun `a new address keeps the certificate, the token and the name, and refuses another computer`(): Unit = test {
+        val certificate = FakeHost.certificate()
+        val before = FakeHost(certificate)
+        val all = computers()
+        val pairing = async { all.pair(before.address, code, "Phone", before.fingerprint) }
+        before.next().pair(code)
+        val c = pairing.await()
+        all.rename(c.id, "Study")
+        before.close()
+        all.changeAddress(c.id, host.address)
+        assertEquals(Problem.OtherCertificate, problem { all.open(c.id, 1).line.close() })
+        FakeHost(certificate).use { moved ->
+            all.changeAddress(c.id, moved.address)
+            val later = computers()
+            assertEquals(listOf(c.copy(ownName = "Study", address = moved.address)), later.list.value)
+            val opening = async { later.open(c.id, 1) }
+            assertEquals(FakeHost.TOKEN, moved.next().welcome().getValue("token").jsonPrimitive.content)
+            opening.await().line.close()
+        }
+        File(folder, "computers.json").delete(); File(folder, "computers.json/in the way").mkdirs()
+        assertEquals(Problem.NotSaved, problem { all.changeAddress(c.id, host.address) })
+    }
+
     @Test fun `a computer that forgot this device stays in the list until it is paired again`(): Unit = test {
         val all = computers()
         paired(all)
@@ -116,6 +151,48 @@ class ComputersTest {
         File(folder, "computers.json").delete()
         assertEquals(emptyList<Computer>(), computers().list.value)
         assertEquals(emptySet<String>(), files())
+    }
+
+    /** What a computer has here that is in no list. */
+    private fun token(id: String): SoftKeys {
+        File(folder, "$id.token").writeText("sealed")
+        return keys.getOrPut("novrin-remote-$id") { SoftKeys() }.also { it.getOrCreate() }
+    }
+
+    @Test fun `a damaged list is kept with its tokens until a computer is paired`(): Unit = test {
+        paired(computers())
+        val other = "ab".repeat(32)
+        val key = token(other)
+        val text = File(folder, "computers.json").readText().dropLast(1)
+        File(folder, "computers.json").writeText(text)
+        assertTrue("damaged" in computers().trouble!!)
+        val all = computers() // and the start after that
+        assertEquals(setOf("computers.damaged.json", "$id.token", "$other.token"), files())
+        assertEquals(text, File(folder, "computers.damaged.json").readText())
+        assertTrue(key.get() != null && keys.getValue("novrin-remote-$id").get() != null)
+        paired(all)
+        assertEquals(setOf("computers.json", "$id.token"), files())
+        assertEquals(null, key.get())
+    }
+
+    @Test fun `an entry that cannot be read is told once and kept with its token until a computer is forgotten`(): Unit = test {
+        val c = paired(computers())
+        val other = "ab".repeat(32)
+        val key = token(other)
+        val text = File(folder, "computers.json").readText().replace("[{", """[{"id":"$other","host_name":"Attic"},{""")
+        File(folder, "computers.json").writeText(text)
+        val all = computers()
+        assertEquals(listOf(c), all.list.value)
+        assertTrue("damaged" in all.trouble.orEmpty())
+        val later = computers()
+        assertEquals(null, later.trouble)
+        later.rename(id, "Study")
+        assertEquals(text, File(folder, "computers.damaged.json").readText())
+        assertEquals(setOf("computers.json", "computers.damaged.json", "$id.token", "$other.token"), files())
+        assertTrue(key.get() != null)
+        later.forget(id)
+        assertEquals(setOf("computers.json"), files())
+        assertEquals(null, key.get())
     }
 
     @Test fun `a list that cannot be saved or read`(): Unit = test {

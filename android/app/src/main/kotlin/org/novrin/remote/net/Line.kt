@@ -11,9 +11,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ClosedSendChannelException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.novrin.remote.core.Frames
 import org.novrin.remote.core.FromHost
 import org.novrin.remote.core.Problem
@@ -24,20 +30,43 @@ import org.novrin.remote.core.Say
  *
  * The line ends by [close], when the host hangs up, breaks the rules, or is not heard for [SILENCE_MS]. What came
  * before is still given out by [receive], which then throws why it ended: [Problem.BadAnswer], [Problem.CutOff], or
- * [Problem.NotReached] when the host never said welcome.
+ * [Problem.NotReached] when the host never said welcome. With [outOfMemory] the reason is on this side.
  */
 class Line internal constructor(private val raw: Socket, private val ssl: SSLSocket, private val clock: Clock) : AutoCloseable {
     companion object {
         const val PING_MS = 5_000L
         const val SILENCE_MS = 15_000L
         private const val GOODBYE_MS = 1_000L
+        /** So many bytes may wait for [receive]; one frame alone always may. */
+        const val MAX_WAITING = 32L * 1024 * 1024
+
+        /** Text, a key that goes down, and the clipboard: what people miss when it does not arrive. */
+        private fun isMissed(message: JsonObject) = when ((message["t"] as? JsonPrimitive)?.content) {
+            "text", "clipboard" -> true
+            "key" -> (message["down"] as? JsonPrimitive)?.content == "true"
+            else -> false
+        }
     }
 
+    private class Incoming(val said: FromHost, val bytes: Int)
+    private class Outgoing(val frame: ByteArray, val isMissed: Boolean = false)
+
     // A few only: a viewer that cannot follow lets the host wait instead of filling the memory with pictures.
-    private val incoming = Channel<FromHost>(8)
-    private val outgoing = Channel<ByteArray>(64)
+    private val incoming = Channel<Incoming>(8)
+    /** The bytes in [incoming]. */
+    private val waiting = MutableStateFlow(0L)
+    private val outgoing = Channel<Outgoing>(64)
     private val ended = AtomicReference<Problem?>(null)
     @Volatile private var welcomed = false
+
+    /** The line ended because this device had no memory for what came. */
+    @Volatile var outOfMemory = false
+        private set
+
+    @Volatile private var written = 0L
+    private val had = MutableStateFlow(0L)
+    /** How many texts, pressed keys and clipboards had gone out when the newest message of the host, a pong too, began to come. */
+    val heard: StateFlow<Long> = had.asStateFlow()
 
     /** When the last bytes came, whole frame or not. */
     @Volatile internal var heardAt = clock.now()
@@ -57,7 +86,7 @@ class Line internal constructor(private val raw: Socket, private val ssl: SSLSoc
     }
 
     /** The next message or picture; waits for it. */
-    suspend fun receive(): FromHost = incoming.receive()
+    suspend fun receive(): FromHost = incoming.receive().run { waiting.update { it - bytes }; said }
 
     /**
      * Hands [message] over to be sent, in order; waits while many are on their way. Cancelling never cuts a message in
@@ -66,7 +95,7 @@ class Line internal constructor(private val raw: Socket, private val ssl: SSLSoc
     suspend fun send(message: JsonObject) {
         val frame = Frames.json(message)
         try {
-            outgoing.send(frame)
+            outgoing.send(Outgoing(frame, isMissed(message)))
         } catch (_: ClosedSendChannelException) {
             // When only writing has failed, the host may still have said why: [receive] tells.
             ended.get()?.let { throw it }
@@ -112,17 +141,20 @@ class Line internal constructor(private val raw: Socket, private val ssl: SSLSoc
             }
             while (true) {
                 val header = take(Frames.HEADER)
-                val said = Frames.read(header[0].toInt(), take(Frames.length(header))) ?: continue
+                val before = written
+                val size = Frames.length(header)
+                pausing { waiting.first { it == 0L || it + size <= MAX_WAITING } }
+                val content = take(size)
+                had.value = before
+                val said = Frames.read(header[0].toInt(), content) ?: continue
                 when (said) {
                     // Not waiting for room: with so much unsent, nothing gets through anyway.
-                    is FromHost.Ping -> outgoing.trySend(Frames.json(Say.pong(said.n)))
+                    is FromHost.Ping -> outgoing.trySend(Outgoing(Frames.json(Say.pong(said.n))))
                     FromHost.Pong -> Unit
                     else -> {
                         if (said is FromHost.Welcome) welcomed = true
-                        listening = false
-                        incoming.send(said)
-                        heardAt = clock.now()
-                        listening = true
+                        waiting.update { it + size }
+                        pausing { incoming.send(Incoming(said, size)) }
                     }
                 }
             }
@@ -130,13 +162,24 @@ class Line internal constructor(private val raw: Socket, private val ssl: SSLSoc
             end(p)
         } catch (_: IOException) {
             end(Problem.CutOff)
+        } catch (_: OutOfMemoryError) {
+            outOfMemory = true
+            end(Problem.Internal)
         }
+    }
+
+    /** While [wait] waits for [receive], the host is not the silent one. */
+    private suspend fun pausing(wait: suspend () -> Unit) {
+        listening = false
+        wait()
+        heardAt = clock.now()
+        listening = true
     }
 
     private suspend fun write() {
         try {
             val to = ssl.outputStream
-            for (frame in outgoing) to.write(frame)
+            for (out in outgoing) { to.write(out.frame); if (out.isMissed) written++ }
         } catch (_: IOException) {
             // The reader finds out why, and perhaps reads a last word first.
             outgoing.close()
@@ -147,7 +190,7 @@ class Line internal constructor(private val raw: Socket, private val ssl: SSLSoc
         var n = 0L
         while (true) {
             clock.sleep(PING_MS)
-            outgoing.trySend(Frames.json(Say.ping(++n)))
+            outgoing.trySend(Outgoing(Frames.json(Say.ping(++n))))
         }
     }
 

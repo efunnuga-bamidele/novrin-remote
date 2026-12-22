@@ -61,6 +61,8 @@ fun SessionPage(id: String, computer: Computer?, wake: Waked?, remote: RemoteAct
     // A finger on a phone covers too much of a desktop to touch it directly
     val isPhone = LocalConfiguration.current.smallestScreenWidthDp < 600
     var touchpad by rememberSaveable { mutableStateOf(isPhone) }
+    // "Connect again" is no OK to the message about lost text
+    var isTextLost by rememberSaveable(id) { mutableStateOf(false) }
     val session by holder.session.collectAsState()
     // Nothing of an old session, above all no picture, may get into a new one
     key(session) {
@@ -68,50 +70,57 @@ fun SessionPage(id: String, computer: Computer?, wake: Waked?, remote: RemoteAct
         val picture = remember { session?.picture ?: MutableStateFlow<ScreenPicture?>(null) }.collectAsState().value
         val haptic = LocalHapticFeedback.current
         val hands = remember { SessionHands(session) { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } }
-        val typing = remember { Typing({ name, down -> session?.key(name, down) }, { session?.text(it) }) }
+        val typing = remember { Typing({ name, down -> session?.key(name, down) }, { session?.text(it) }, { session?.loseText() }) }
         var soft by remember { mutableStateOf(false) }
-        val mayControl = state?.mayControl == true
+        val mayType = state?.mayType == true
+        LaunchedEffect(Unit) { if (session != null && isTextLost) { isTextLost = false; session?.loseText() } }
         val focus = remember { FocusRequester() }
-        TypingLife(typing, mayControl, soft, focus, activity.lifecycle) { soft = false }
+        TypingLife(typing, mayType, state?.phase == Phase.Again || state?.phase is Phase.Ended, soft, focus, activity.lifecycle) { soft = false }
         val actions = SessionActions(
             hands, close,
-            again = { if (wake?.isGoing == false) remote.closeWake(id); holder.again(Sight.side(longest, 1f), parts) },
-            takeOver = { session?.takeOver() }, tryAgain = { session?.look() }, noticed = { session?.noticed() }, focusLost = { typing.reset(); session?.focusLost() },
+            again = { isTextLost = state?.textLost == true; if (wake?.isGoing == false) remote.closeWake(id); holder.again(Sight.side(longest, 1f), parts) },
+            takeOver = { session?.takeOver() }, tryAgain = { session?.look() }, noticed = { if (state?.textLost == true) session?.textRead() else session?.noticed() }, focusLost = { typing.reset(); session?.focusLost() },
             zoomed = { zoom -> Sight.side(longest, zoom).let { if (it != state?.view?.maxSide) session?.look(maxSide = it) } },
         )
         if (picture != null) Shown(picture, session!!)
         KeepOn(state?.phase == Phase.Open)
         val words = (state?.phase as? Phase.Ended)?.words
+        val name = computer?.name ?: state?.hostName ?: "your computer"
         val system = computer?.system ?: HostSystem.Unknown
         // A phone lying across has no room for more than the keys above its keyboard
         val isTight = soft && LocalConfiguration.current.screenHeightDp < 480
         Box(Modifier.focusRequester(focus).typesOn(typing, soft).focusTarget()) { SessionScreen(
-            state, remember(picture) { picture?.bitmap?.asImageBitmap() }, actions, computer?.name ?: state?.hostName ?: "your computer",
+            if (state?.textLost == true) state.copy(notice = Session.TEXT_LOST) else state, remember(picture) { picture?.bitmap?.asImageBitmap() }, actions, name,
             forgotUs = computer?.forgotUs == true || words == Problem.Unauthorized.words, touchpad = touchpad,
             wake = { if (computer != null) WakePart(computer, wake, remote) },
             bottomBar = {
-                if (isTight) KeyRow(typing.keys, system, mayControl, Modifier.padding(horizontal = 12.dp))
+                if (isTight) KeyRow(typing.keys, system, mayType, Modifier.padding(horizontal = 12.dp))
                 else SessionBar(state, touchpad, { touchpad = it }) {
-                    if (state != null && Right.Control in state.rights) TypingPart(typing, system, mayControl, soft) { soft = it }
+                    if (state != null) MorePart(state, name, session!!)
+                    if (state != null && Right.Control in state.rights) TypingPart(typing, system, mayType, soft) { soft = it }
                 }
             },
         ) }
+        if (session != null) ClipboardPart(session!!, holder, name)
     }
 }
 
-/** Keeps [typing] going, and the keys of a real keyboard on this page. Nothing waits after a stop or without control. */
+/** Keeps [typing] going, and the keys of a real keyboard on this page. Nothing waits after a stop or when it [mayType] no more. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TypingLife(typing: Typing, mayControl: Boolean, soft: Boolean, focus: FocusRequester, life: Lifecycle, hideSoft: () -> Unit) {
+private fun TypingLife(typing: Typing, mayType: Boolean, isCutOff: Boolean, soft: Boolean, focus: FocusRequester, life: Lifecycle, hideSoft: () -> Unit) {
     LaunchedEffect(typing) { typing.run() }
     DisposableEffect(typing, life) {
         val watch = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) typing.reset() }
         life.addObserver(watch)
         onDispose { life.removeObserver(watch) }
     }
-    SideEffect { if (typing.mayControl != mayControl) typing.mayControl = mayControl }
+    SideEffect {
+        if (isCutOff) typing.cutOff()
+        if (typing.mayControl != mayType) typing.mayControl = mayType
+    }
     val isFocused = LocalWindowInfo.current.isWindowFocused
-    LaunchedEffect(mayControl, isFocused, soft) { if (!mayControl) hideSoft() else if (isFocused) focus.requestFocus() }
+    LaunchedEffect(mayType, isFocused, soft) { if (!mayType) hideSoft() else if (isFocused) focus.requestFocus() }
     // Back closes the keyboard without a word to the app
     val isSeen by rememberUpdatedState(WindowInsets.isImeVisible)
     LaunchedEffect(soft) { if (soft) { snapshotFlow { isSeen }.run { first { it }; first { !it } }; hideSoft() } }

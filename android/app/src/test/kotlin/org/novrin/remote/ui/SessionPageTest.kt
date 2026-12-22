@@ -1,5 +1,8 @@
 package org.novrin.remote.ui
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.text.InputType
@@ -11,10 +14,15 @@ import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.children
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ActivityScenario
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.captureScreenRoboImage
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.FutureTask
@@ -42,11 +50,21 @@ import org.novrin.remote.net.HandClock
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowClipboardManager
+import org.robolectric.shadows.ShadowSystemClock
 
 /** The real app, with keys that Robolectric has. */
 class SoftApp : RemoteApp() {
     val computers by lazy { computers(File(noBackupFilesDir, "computers"), HandClock()) }
     override fun makeParts() = Parts(computers)
+}
+
+/** A clipboard that takes nothing more, as Android's does with a very long text. */
+@Implements(ClipboardManager::class)
+class FullClipboard : ShadowClipboardManager() {
+    @Implementation override fun setPrimaryClip(clip: ClipData) { throw RuntimeException("too large") }
 }
 
 /** The picture screen in the real app, against a host. */
@@ -61,7 +79,10 @@ class SessionPageTest {
         runBlocking(Dispatchers.Default) { pair((RuntimeEnvironment.getApplication() as SoftApp).computers, host) }
         screen = ActivityScenario.launch(MainActivity::class.java)
         rule.waitUntil(5_000) { sees("Connect") }
+        looksAt(host)
     }
+    /** The list knocks at each computer once, and again only after ten seconds or with another list or window. It must not say a word. */
+    private fun looksAt(host: FakeHost): Unit = soon { host.next() }.let { assertNull("only a look", soon { it.readAny() }) }
     @After fun close() { screen.close(); host.close() }
 
     private fun sees(text: String) = rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
@@ -81,10 +102,10 @@ class SessionPageTest {
     }
     private fun FakeHost.Viewer.awaits(t: String) = soon { until(t) }
     private fun connect() { click("Connect to Desk"); rule.waitUntil(5_000) { session() != null } }
-    private fun connected(): FakeHost.Viewer {
+    private fun connected(welcome: String = FakeHost.WELCOME): FakeHost.Viewer {
         connect()
         val viewer = soon { host.next() }
-        soon { viewer.welcome() }
+        soon { viewer.welcome(welcome) }
         assertEquals("view", soon { viewer.read() }.t)
         phase { it == Phase.Open }
         return viewer
@@ -148,6 +169,58 @@ class SessionPageTest {
         assertEquals("a word is not lost with the keyboard", "end", viewer.awaits("text")["text"]!!.jsonPrimitive.content)
     }
 
+    @Test fun `the Enter of the soft keyboard comes after the word`(): Unit {
+        val viewer = connected()
+        click("Keyboard")
+        val soft = onView { it.onCreateInputConnection(EditorInfo()) }
+        onView { soft.setComposingText("ls", 1); soft.performEditorAction(EditorInfo.IME_ACTION_GO) }
+        assertEquals("ls", soon { viewer.read() }!!["text"]?.jsonPrimitive?.content)
+        assertEquals("+Enter", viewer.key())
+    }
+
+    @Test fun `after lost text nothing is typed before the OK`(): Unit {
+        val viewer = connected()
+        click("Keyboard")
+        val soft = onView { it.onCreateInputConnection(EditorInfo()) }
+        onView { soft.commitText("half", 1) }
+        viewer.awaits("text"); viewer.hangUp()
+        waitFor(Session.TEXT_LOST)
+        val second = soon { host.next() }
+        soon { second.welcome() }
+        phase { it == Phase.Open }
+        rule.waitForIdle()
+        real(28, KeyEvent.KEYCODE_ENTER)
+        click("OK")
+        rule.waitUntil(5_000) { session()!!.state.value.mayType }
+        rule.waitForIdle()
+        assertFalse(sees(Session.TEXT_LOST))
+        real(48, KeyEvent.KEYCODE_B)
+        assertEquals("+KeyB", second.key())
+    }
+
+    @Test fun `Connect again is no OK to lost text`(): Unit {
+        val viewer = connected()
+        real(30, KeyEvent.KEYCODE_A)
+        viewer.awaits("key"); viewer.frame(3, ByteArray(1))
+        phase { it is Phase.Ended }
+        waitFor(Session.TEXT_LOST)
+        val first = session()
+        click("Connect again")
+        rule.waitUntil(5_000) { session().let { it != null && it !== first && it.state.value.textLost } }
+        waitFor(Session.TEXT_LOST)
+    }
+
+    @Test fun `after five minutes in the background it is over, and can connect again`(): Unit {
+        val viewer = connected()
+        screen.moveToState(Lifecycle.State.CREATED)
+        viewer.awaits("pause")
+        ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(Session.BACKGROUND_MS))
+        screen.moveToState(Lifecycle.State.RESUMED)
+        waitFor(Session.WAS_AWAY)
+        viewer.awaits("bye")
+        assertTrue(sees("Connect again"))
+    }
+
     @Test fun `no modifier waits after a stop or without control`(): Unit {
         val viewer = connected()
         click("Ctrl"); rule.onNodeWithContentDescription("Ctrl").assertIsOn()
@@ -193,7 +266,7 @@ class SessionPageTest {
         viewer.awaits("pause")
         screen.moveToState(Lifecycle.State.RESUMED)
         viewer.awaits("view")
-        assertEquals("one to pair, one session", 2, host.knocks.get())
+        assertEquals("one to pair, one look, one session", 3, host.knocks.get())
     }
 
     @Test fun `a session made while the app is stopped is paused`(): Unit {
@@ -217,7 +290,7 @@ class SessionPageTest {
         assertSame(before, session())
         assertEquals(Phase.Open, before!!.state.value.phase)
         assertTrue(sees("Waiting for the picture"))
-        assertEquals("one to pair, one session", 2, host.knocks.get())
+        assertEquals("one to pair, one look, one session", 3, host.knocks.get())
         viewer.sendsPicture()
         rule.onNodeWithContentDescription("The screen of Desk").assertExists()
     }
@@ -248,8 +321,209 @@ class SessionPageTest {
         phase { it == Phase.Busy }
         rule.waitForIdle()
         assertTrue(sees("Desk is busy"))
-        assertEquals(2, host.knocks.get())
+        assertEquals("one to pair, one look, one session", 3, host.knocks.get())
         click("Take over")
         phase { it != Phase.Busy }
     }
+
+    // The menu
+
+    /** With the clipboard and two screens. */
+    private val all = FakeHost.WELCOME.replace(""""control"]""", """"control","clipboard"]""")
+        .replace(""""main":true}]""", """"main":true},{"id":"2","name":"Left","width":1280,"height":1024,"main":false}]""")
+    private val phone get() = RuntimeEnvironment.getApplication().getSystemService(ClipboardManager::class.java)
+    private var ClipboardManager.words: String?
+        get() = primaryClip?.getItemAt(0)?.text?.toString()
+        set(value) = setPrimaryClip(ClipData.newPlainText("", value))
+    private fun seesPart(text: String) = rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+    private fun waitFor(text: String) = rule.waitUntil(5_000) { seesPart(text) }
+    private fun item(text: String) = rule.onNode(hasText(text) and hasClickAction())
+    private fun FakeHost.Viewer.sendsClipboard(text: String) = say("""{"t":"clipboard","text":"$text"}""")
+
+    @Test fun `the menu has only what this device may do`(): Unit {
+        val viewer = connected()
+        click("More")
+        assertTrue(sees("Lock")); assertTrue(sees("Sleep"))
+        assertFalse(sees("Screens")); assertFalse(sees("Send clipboard")); assertFalse(sees("Get clipboard"))
+        viewer.say("""{"t":"rights","rights":["see","clipboard"]}""")
+        rule.waitUntil(5_000) { sees("Get clipboard") && sees("Send clipboard") }
+        assertFalse(sees("Lock")); assertFalse(sees("Sleep"))
+        viewer.say("""{"t":"rights","rights":["see"]}""")
+        rule.waitUntil(5_000) { !sees("More") }
+        assertFalse(sees("Get clipboard"))
+    }
+
+    @Test fun `another screen keeps the size, the quality and the pace`(): Unit {
+        val viewer = connected(all)
+        val before = session()!!.state.value.view
+        click("More")
+        item("Main, 1920\u00A0×\u00A01080").assertIsSelected()
+        click("Left, 1280\u00A0×\u00A01024")
+        val asked = viewer.awaits("view")
+        assertEquals("2", asked["screen"]!!.jsonPrimitive.content)
+        assertEquals(before.copy(screen = "2"), session()!!.state.value.view)
+        click("More")
+        item("Left, 1280\u00A0×\u00A01024").assertIsSelected(); item("Main, 1920\u00A0×\u00A01080").assertIsNotSelected()
+    }
+
+    @Test fun `Lock and Sleep happen only after a yes`(): Unit {
+        val viewer = connected()
+        click("More"); click("Sleep")
+        assertTrue(sees("Put Desk to sleep?"))
+        click("Cancel")
+        assertFalse(sees("Put Desk to sleep?"))
+        click("More"); click("Lock")
+        assertTrue(sees("Lock Desk?"))
+        click("Lock")
+        assertEquals("nothing of Sleep was sent before", "lock", viewer.awaits("action")["action"]!!.jsonPrimitive.content)
+        assertFalse(sees("Lock Desk?"))
+        click("More"); click("Sleep"); click("Sleep")
+        assertEquals("sleep", viewer.awaits("action")["action"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun `the question about Lock goes when the control is gone`(): Unit {
+        val viewer = connected()
+        click("More"); click("Lock")
+        viewer.say("""{"t":"state","state":"locked"}""")
+        rule.waitUntil(5_000) { !sees("Lock Desk?") }
+        click("More")
+        item("Lock").assertIsNotEnabled(); item("Sleep").assertIsNotEnabled()
+    }
+
+    @Test fun `Send clipboard sends the text and says so, and an empty one is told`(): Unit {
+        val viewer = connected(all)
+        click("More"); click("Send clipboard")
+        waitFor("There is no text in the clipboard of this phone.")
+        click("OK")
+        assertFalse(seesPart("There is no text"))
+        phone.words = "héllo"
+        click("More"); click("Send clipboard")
+        assertEquals("héllo", viewer.awaits("clipboard")["text"]!!.jsonPrimitive.content)
+        viewer.say("""{"t":"pong","n":1}""")
+        waitFor("Your clipboard was sent to the computer.")
+    }
+
+    @Test fun `Get clipboard puts the answer on the phone and says so, and an empty one is told`(): Unit {
+        phone.words = "mine"
+        val viewer = connected(all)
+        click("More"); click("Get clipboard")
+        viewer.awaits("get_clipboard")
+        viewer.sendsClipboard("")
+        waitFor("There is no text in the clipboard of Desk.")
+        assertEquals("mine", phone.words)
+        click("More"); click("Get clipboard")
+        viewer.awaits("get_clipboard")
+        viewer.sendsClipboard("theirs")
+        waitFor("The clipboard of Desk is on this phone now.")
+        assertEquals("theirs", phone.words)
+        assertTrue("Android does not show it", phone.primaryClip!!.description.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true)
+        assertFalse(sees("Take the clipboard of Desk?"))
+    }
+
+    @Test fun `text that nobody asked for waits for a yes, also when the screen is built again`(): Unit {
+        phone.words = "mine"
+        val viewer = connected(all)
+        viewer.sendsClipboard("s3cret👋")
+        waitFor("Take the clipboard of Desk?")
+        assertTrue(seesPart("7 characters")); assertFalse(seesPart("s3cret"))
+        screen.recreate()
+        waitFor("Take the clipboard of Desk?")
+        assertEquals("mine", phone.words)
+        click("Take it")
+        waitFor("The clipboard of Desk is on this phone now.")
+        assertEquals("s3cret👋", phone.words)
+        assertFalse(sees("Take the clipboard of Desk?"))
+        viewer.sendsClipboard("x")
+        waitFor("1 character.")
+        click("Cancel")
+        assertFalse(sees("Take the clipboard of Desk?"))
+        assertEquals("s3cret👋", phone.words)
+    }
+
+    @Test fun `an open question about text goes with its session`(): Unit {
+        val viewer = connected(all)
+        viewer.sendsClipboard("old")
+        waitFor("Take the clipboard of Desk?")
+        lateinit var holder: SessionHolder
+        screen.onActivity { holder = ViewModelProvider(it)[SessionHolder::class.java]; holder.leave() }
+        rule.waitForIdle()
+        assertNull(holder.offered.value)
+        assertFalse(sees("Take the clipboard of Desk?"))
+    }
+
+    @Test @Config(shadows = [FullClipboard::class]) fun `text that Android does not take is told`(): Unit {
+        val viewer = connected(all)
+        click("More"); click("Get clipboard")
+        viewer.awaits("get_clipboard")
+        viewer.sendsClipboard("long")
+        waitFor("The clipboard of Desk is too long for this phone.")
+    }
+
+    // The window and the holder
+
+    /** The bar with the clock, and the one with Back. */
+    private fun barsAreSeen(): List<Boolean> {
+        val insets = onView { ViewCompat.getRootWindowInsets(it)!! }
+        return listOf(WindowInsetsCompat.Type.statusBars(), WindowInsetsCompat.Type.navigationBars()).map(insets::isVisible)
+    }
+
+    @Test fun `the bars of the system are hidden only over the picture`(): Unit {
+        assertEquals(listOf(true, true), barsAreSeen())
+        connected()
+        assertEquals(listOf(false, false), barsAreSeen())
+        click("Disconnect")
+        assertEquals(listOf(true, true), barsAreSeen())
+    }
+
+    @Test fun `another id is another session, and the first one ends`(): Unit {
+        val attic = FakeHost()
+        val app = RuntimeEnvironment.getApplication() as SoftApp
+        runBlocking(Dispatchers.Default) { pair(app.computers, attic, "Attic") }
+        looksAt(host); looksAt(attic)
+        val viewer = connected()
+        val first = session()!!
+        lateinit var holder: SessionHolder
+        screen.onActivity { holder = ViewModelProvider(it)[SessionHolder::class.java]; holder.enter(host.fingerprint, 1600, app::parts) }
+        rule.waitForIdle()
+        assertSame("the same id is the same session", first, session())
+        screen.onActivity { holder.enter(attic.fingerprint, 1600, app::parts) }
+        viewer.awaits("bye")
+        rule.waitUntil(5_000) { session()?.id == attic.fingerprint }
+        soon { attic.next().welcome() }
+        phase { it == Phase.Open }
+        assertEquals(Phase.Ended(null), first.state.value.phase)
+        assertEquals("one to pair, two looks, one session", 4, host.knocks.get())
+        assertEquals("one to pair, one look, one session", 3, attic.knocks.get())
+        screen.onActivity { holder.leave() }
+        attic.close()
+    }
+
+    @Test fun `a holder that Android clears says bye without the page`(): Unit {
+        val store = ViewModelStore()
+        val holder = ViewModelProvider(store, ViewModelProvider.NewInstanceFactory())[SessionHolder::class.java]
+        screen.onActivity { holder.enter(host.fingerprint, 1600, (RuntimeEnvironment.getApplication() as SoftApp)::parts) }
+        val viewer = soon { host.next() }
+        soon { viewer.welcome() }
+        rule.waitUntil(5_000) { holder.session.value?.state?.value?.phase == Phase.Open }
+        screen.onActivity { store.clear() }
+        viewer.awaits("bye")
+    }
+
+    // Pictures
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun draw(name: String) {
+        fun save(what: String) { rule.waitForIdle(); captureScreenRoboImage("build/outputs/roborazzi/menu-$name-$what.png") }
+        val viewer = connected(all)
+        viewer.sendsPicture()
+        click("More"); save("open")
+        click("Lock"); save("lock"); click("Cancel")
+        viewer.sendsClipboard("a".repeat(1234))
+        waitFor("Take the clipboard of Desk?"); save("clipboard")
+        click("Take it")
+        waitFor("The clipboard of Desk is on this phone now."); save("news")
+    }
+    @Test fun `pictures of the menu upright`(): Unit = draw("upright")
+    @Test @Config(qualifiers = "w1280dp-h800dp-xhdpi") fun `pictures of the menu on a tablet`(): Unit = draw("tablet")
+    @Test fun `pictures of the menu with large letters`(): Unit { RuntimeEnvironment.setFontScale(2f); screen.recreate(); looksAt(host); draw("large") }
 }

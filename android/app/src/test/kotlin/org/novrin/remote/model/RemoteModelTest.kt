@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -31,7 +33,8 @@ class RemoteModelTest {
     @TempDir lateinit var folder: File
     private val host = FakeHost()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val model by lazy { RemoteModel(scope, { "Phone" }) { Parts(computers(folder, HandClock()), catcher) } }
+    private val clock = HandClock()
+    private val model by lazy { RemoteModel(scope, { "Phone" }, clock) { Parts(computers(folder, HandClock()), catcher) } }
     private val now get() = model.state.value
     private val link get() = "novrinremote://pair?h=127.0.0.1&p=${host.address.port}&f=${host.fingerprint}&c=$CODE"
     @AfterEach fun close() { scope.cancel(); host.close() }
@@ -85,5 +88,35 @@ class RemoteModelTest {
         assertEquals(2, sent.get())
         runBlocking { model.forget(host.fingerprint) }
         awaitTrue("the empty list") { now.computers!!.isEmpty() && now.wakes.isEmpty() && now.paired == null }
+    }
+
+    @Test fun `the computers are looked at every ten seconds, and only while somebody watches`(): Unit {
+        val id = host.fingerprint
+        model.pairLink(link)
+        host.next().pair(CODE)
+        awaitTrue("the computer") { now.computers?.size == 1 }
+        Thread.sleep(300)
+        assertEquals(1 to emptyMap<String, Reach>(), host.knocks.get() to now.reach, "nobody watches yet")
+        val watching = scope.launch { model.watch() }
+        awaitTrue("the first look") { now.reach[id] == Reach(host.address) }
+        assertEquals(null, host.next().readAny(), "not one message, so no session")
+        clock.awaitSleeper(RemoteModel.LOOK_MS)
+        assertEquals(2, host.knocks.get())
+        clock.move(RemoteModel.LOOK_MS - 1); Thread.sleep(200)
+        assertEquals(2, host.knocks.get())
+        clock.move(1)
+        awaitTrue("the second look") { host.knocks.get() == 3 }
+        clock.awaitSleeper(RemoteModel.LOOK_MS)
+        FakeHost().use { other ->
+            assertEquals(Problem.NotAnAddress, runBlocking { try { model.changeAddress(id, "http://x"); null } catch (p: Problem) { p } })
+            assertEquals(host.address, now.computers!!.single().address)
+            runBlocking { model.changeAddress(id, " https://${other.address.label}/ ") }
+            awaitTrue("a look at the new address at once") { now.reach[id] == Reach(other.address, Problem.OtherCertificate) }
+            clock.awaitSleeper(RemoteModel.LOOK_MS)
+            runBlocking { watching.cancelAndJoin() }
+            val knocks = other.knocks.get()
+            clock.move(3 * RemoteModel.LOOK_MS); Thread.sleep(300)
+            assertEquals(knocks to 3, other.knocks.get() to host.knocks.get(), "nobody watches any more")
+        }
     }
 }

@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.novrin.remote.Parts
+import org.novrin.remote.model.Clip
 import org.novrin.remote.model.Session
 
 /** The one [Session] of the window. It stays when Android builds the screen again. Only for the main thread. */
@@ -15,6 +16,10 @@ class SessionHolder : ViewModel() {
     private val now = MutableStateFlow<Session?>(null)
     /** Null until it is made. */
     val session: StateFlow<Session?> = now.asStateFlow()
+
+    private val offer = MutableStateFlow<Clip?>(null)
+    /** Text that the computer sent without being asked, until the person answers. It is kept only here, never in a saved state. */
+    val offered: StateFlow<Clip?> = offer.asStateFlow()
 
     private var id: String? = null
     private var making: Job? = null
@@ -43,8 +48,12 @@ class SessionHolder : ViewModel() {
         making?.cancel()
         now.value?.bye()
         now.value = null
+        offer.value = null
         id = null
     }
+
+    fun offer(clip: Clip) { offer.value = clip }
+    fun answered() { offer.value = null }
 
     fun stopped() {
         stopped = true

@@ -2,6 +2,7 @@ package org.novrin.remote.net
 
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -203,5 +204,25 @@ class LineTest {
         line.send(Say.pause())
         line.bye()
         assertEquals(listOf(Say.pause(), Say.bye(), null), List(3) { viewer.read() })
+    }
+
+    @Test fun `no more than 32 MB wait`(): Unit = test {
+        val (line, viewer) = opened()
+        val sent = AtomicInteger()
+        thread(isDaemon = true) { repeat(4) { viewer.picture(it, ByteArray(12_000_000)); sent.incrementAndGet() } }
+        awaitTrue("two pictures") { sent.get() >= 2 }
+        Thread.sleep(700)
+        assertEquals(2, sent.get())
+        repeat(4) { assertEquals(it.toLong(), (line.receive() as Picture).number) }
+        line.close()
+    }
+
+    @Test fun `only what was written before the host spoke counts as heard`(): Unit = test {
+        val (line, viewer) = opened()
+        for (message in listOf(Say.pause(), Say.key("KeyA", true), Say.key("KeyA", false)) + Say.text("a")) { line.send(message); assertEquals(message, viewer.read()) }
+        assertEquals(0, line.heard.value)
+        viewer.say("""{"t":"pong","n":1}""")
+        awaitTrue("the pong") { line.heard.value == 2L }
+        line.close()
     }
 }

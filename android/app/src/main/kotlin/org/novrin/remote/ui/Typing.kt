@@ -43,10 +43,10 @@ import org.novrin.remote.ui.look.*
 
 /**
  * Keys and text on their way to the computer, in order. A host drops what comes faster than 500 messages a second, so
- * a long text waits here. What can no longer be sent is not lost silently: then [lost] is true. Only for the main thread.
+ * a long text waits here. What can no longer be sent is not lost silently: then [lost] is called. Only for the main thread.
  */
 @Stable
-class Typing(private val key: (name: String, down: Boolean) -> Unit, private val text: (String) -> Unit) {
+class Typing(private val key: (name: String, down: Boolean) -> Unit, private val text: (String) -> Unit, private val lost: () -> Unit) {
     companion object {
         /** At most so many messages in [PAUSE_MS]; that leaves room for the pointer. */
         const val MANY = 30
@@ -58,8 +58,6 @@ class Typing(private val key: (name: String, down: Boolean) -> Unit, private val
     private val more = Channel<Unit>(Channel.CONFLATED)
 
     val keys = Keys({ name, down -> put(Message(false) { key(name, down) }) }, ::pieces)
-    /** Some text did not get to the computer; until people have read it. */
-    var lost by mutableStateOf(false)
     /** Whether the computer takes input now. */
     var mayControl = false
         set(may) { field = may; if (!may) reset() }
@@ -67,12 +65,19 @@ class Typing(private val key: (name: String, down: Boolean) -> Unit, private val
     /** Nothing waits any more: no modifier and nothing on its way. */
     fun reset() {
         keys.forget()
-        if (queue.any { it.isText }) lost = true
+        if (queue.any { it.isText }) lost()
         queue.clear()
     }
 
+    /** The line has ended: then a key that waits is missed as well. */
+    fun cutOff() {
+        if (queue.isNotEmpty()) lost()
+        queue.clear()
+        reset()
+    }
+
     private fun put(message: Message) {
-        if (!mayControl) { if (message.isText) lost = true; return }
+        if (!mayControl) { if (message.isText) lost(); return }
         queue += message
         more.trySend(Unit)
     }
@@ -166,7 +171,7 @@ private class TypingConnection(view: View, private val typing: Typing) : BaseInp
         return true
     }
     override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int) = deleteSurroundingText(beforeLength, afterLength)
-    override fun performEditorAction(actionCode: Int): Boolean { typing.keys.press(KeyNames.ENTER); return true }
+    override fun performEditorAction(actionCode: Int): Boolean { finishComposingText(); typing.keys.press(KeyNames.ENTER); return true }
     override fun sendKeyEvent(event: AndroidKey) = typing.event(event) || super.sendKeyEvent(event)
 
     /** Some keyboards ask to delete "everything" with a huge number. */
@@ -216,8 +221,4 @@ private fun KeyButton(label: String, spoken: String, enabled: Boolean, waiting: 
 fun TypingPart(typing: Typing, system: HostSystem, enabled: Boolean, soft: Boolean, setSoft: (Boolean) -> Unit) {
     Chip(if (soft) "Hide keyboard" else "Keyboard", { setSoft(!soft) }, enabled = enabled)
     KeyRow(typing.keys, system, enabled)
-    if (typing.lost) Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Trouble("Not all of the text got to the computer. Look there before you type on.", Modifier.weight(1f, fill = false))
-        Chip("OK", { typing.lost = false })
-    }
 }

@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -88,6 +89,7 @@ fun Question(title: String, text: String, yes: String, busy: String, close: () -
 /** What people chose on the card of a computer, and must still say yes to. */
 sealed interface CardQuestion {
     data class Rename(val computer: Computer) : CardQuestion
+    data class ChangeAddress(val computer: Computer) : CardQuestion
     data class Forget(val computer: Computer) : CardQuestion
     data class Remember(val helper: Computer, val computer: Computer) : CardQuestion
 }
@@ -99,6 +101,16 @@ fun CardQuestionWindow(question: CardQuestion, actions: RemoteActions, close: ()
         var name by rememberSaveable { mutableStateOf(c.name) }
         Question("Rename ${c.name}", "Only this phone uses the name. Leave it empty for the computer's own name.", "Rename", "Saving", close, { actions.rename(c.id, name); close() }) { isBusy ->
             Field("Name", c.hostName ?: c.address.label, name, { name = it }, isBusy, KeyboardOptions(imeAction = ImeAction.Done)) {}
+        }
+    }
+    is CardQuestion.ChangeAddress -> {
+        val c = question.computer
+        var address by rememberSaveable { mutableStateOf(c.address.label) }
+        Question(
+            "Change the address of ${c.name}", "Only for the same computer under a new address. Its key and its name stay. Another computer there is refused, because its certificate differs: add that one instead.",
+            "Change", "Saving", close, { actions.changeAddress(c.id, address); close() },
+        ) { isBusy ->
+            Field("Address", "192.168.1.10", address, { address = it }, isBusy, KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done)) {}
         }
     }
     is CardQuestion.Forget -> {

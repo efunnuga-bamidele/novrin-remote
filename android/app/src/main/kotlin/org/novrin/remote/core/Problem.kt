@@ -17,6 +17,7 @@ sealed class Problem(val words: String) : Exception(words, null, false, false) {
     data object NoScreenPermission : Problem("The computer does not let Novrin Remote see its screen yet. Allow it there in the settings.")
     data object Internal : Problem("Something went wrong on the computer. Try again.")
 
+    data object NotAnAddress : Problem("This is not an address. Type it as the computer shows it, for example 192.168.1.10.")
     data object WrongProof : Problem("The computer could not prove that it is the one that showed the code. Nothing was kept. Pair only in a network that you trust.")
     data object Keystore : Problem("This device could not use its safe place for keys. Try again, or restart the device.")
     data object NotSaved : Problem("This could not be saved. Is there free space on this device?")
