@@ -1,9 +1,14 @@
 # Novrin Remote for Android
 
 **Not finished.** The app pairs with computers and wakers (address and code, link, or QR code), lists, renames, forgets
-and wakes them. Seeing and controlling a computer is not there yet: `ui/SessionPage.kt` only says so. What the app will
-do is in `../docs/design.md`.
+and wakes them. It shows the screen of a computer and controls it: fingers (directly or as a touchpad), a mouse, a
+hardware touchpad, a real keyboard, the on-screen keyboard, and a row of special keys. Not there yet: the choice of the
+screen, the clipboard, Lock and Sleep. What the app will do is in `../docs/design.md`.
 
+Tried only in tests on a Mac (Robolectric, a host played by the test), never on a device: everything about seeing and
+controlling, above all real on-screen keyboards, how much room they leave, and Back while one is open.
+
+- `ui/Typing.kt` sends keys and text no faster than a host takes them, and says so when text did not get there.
 - `core` has no Android in it: messages, codes, addresses. `net`: the line. `data`: what is kept. `model`: waking, the
   session, and `RemoteModel`, which holds what the screens show and works on without them.
 - A link never pairs by itself: `RemoteModel.ask` only remembers it, and `LinkQuestion` asks.

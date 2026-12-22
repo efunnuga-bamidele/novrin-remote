@@ -2,9 +2,16 @@ package org.novrin.remote.ui
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.text.InputType
+import android.view.KeyEvent
+import android.view.View as AndroidView
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.core.view.children
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -103,6 +110,60 @@ class SessionPageTest {
         screen.onActivity { assertTrue(it.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0 || keeps(it.window.decorView)) }
     }
     private fun keeps(v: android.view.View): Boolean = v.keepScreenOn || (v is android.view.ViewGroup && (0 until v.childCount).any { keeps(v.getChildAt(it)) })
+
+    private fun AndroidView.compose(): AndroidView? = if (this is ViewRootForTest) this else (this as? ViewGroup)?.children?.firstNotNullOfOrNull { it.compose() }
+    private fun <T> onView(what: (AndroidView) -> T): T { var t: T? = null; screen.onActivity { t = what(it.window.decorView.compose()!!) }; rule.waitForIdle(); return t!! }
+    private fun real(scan: Int, code: Int) = listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).map { a -> onView { it.dispatchKeyEvent(KeyEvent(0, 0, a, code, 0, 0, 1, scan)) } }
+    /** The next key that the computer hears of. */
+    private fun FakeHost.Viewer.key() = awaits("key").let { (if (it["down"]!!.jsonPrimitive.content == "true") "+" else "-") + it["key"]!!.jsonPrimitive.content }
+
+    @Test fun `a real keyboard types without the soft one, and Back stays here`(): Unit {
+        val viewer = connected()
+        assertEquals(listOf(true, true), real(30, KeyEvent.KEYCODE_A))
+        assertEquals(listOf("+KeyA", "-KeyA"), List(2) { viewer.key() })
+        assertEquals("a Tab does not walk through the buttons", listOf(true, true), real(15, KeyEvent.KEYCODE_TAB))
+        assertEquals(listOf("+Tab", "-Tab"), List(2) { viewer.key() })
+        real(158, KeyEvent.KEYCODE_BACK); real(48, KeyEvent.KEYCODE_B)
+        assertEquals("nothing of Back", "+KeyB", viewer.key())
+    }
+
+    @Test fun `the soft keyboard gives whole words, and a modifier of the row waits for one letter`(): Unit {
+        val viewer = connected()
+        assertNull("not open yet", onView { Result.success(it.onCreateInputConnection(EditorInfo())) }.getOrNull())
+        click("Keyboard")
+        val about = EditorInfo()
+        val soft = onView { it.onCreateInputConnection(about) }
+        assertTrue(about.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+        onView { soft.setComposingText("hé", 1); soft.setComposingText("héllo", 1); soft.commitText("héllo 👋", 1) }
+        assertEquals("héllo 👋", viewer.awaits("text")["text"]!!.jsonPrimitive.content)
+        click("Ctrl")
+        rule.onNodeWithContentDescription("Ctrl").assertIsOn()
+        onView { soft.commitText("c", 1) }
+        assertEquals(listOf("+ControlLeft", "+KeyC", "-KeyC", "-ControlLeft"), List(4) { viewer.key() })
+        rule.onNodeWithContentDescription("Ctrl").assertIsOff()
+        onView { soft.deleteSurroundingText(1, 0) }
+        assertEquals(listOf("+Backspace", "-Backspace"), List(2) { viewer.key() })
+        onView { soft.setComposingText("end", 1) }
+        click("Hide keyboard")
+        assertEquals("a word is not lost with the keyboard", "end", viewer.awaits("text")["text"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun `no modifier waits after a stop or without control`(): Unit {
+        val viewer = connected()
+        click("Ctrl"); rule.onNodeWithContentDescription("Ctrl").assertIsOn()
+        screen.moveToState(Lifecycle.State.CREATED); screen.moveToState(Lifecycle.State.RESUMED)
+        rule.waitUntil(5_000) { session()!!.state.value.mayControl }
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Ctrl").assertIsOff()
+        click("Ctrl")
+        viewer.say("""{"t":"state","state":"open","input":false}""")
+        rule.waitUntil(5_000) { !session()!!.state.value.input }
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Ctrl").assertIsOff().assertIsNotEnabled()
+        viewer.say("""{"t":"rights","rights":["see"]}""")
+        rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("Ctrl").fetchSemanticsNodes().isEmpty() }
+        assertFalse(sees("Keyboard"))
+    }
 
     @Test fun `leaving the page says bye`(): Unit {
         val viewer = connected()

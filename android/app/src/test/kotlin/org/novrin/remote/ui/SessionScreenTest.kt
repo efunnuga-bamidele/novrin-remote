@@ -20,6 +20,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.novrin.remote.core.HostAddress
 import org.novrin.remote.core.HostSystem
+import org.novrin.remote.core.KeyNames
 import org.novrin.remote.core.MouseButton
 import org.novrin.remote.core.Problem
 import org.novrin.remote.core.Right
@@ -47,6 +48,7 @@ class SessionScreenTest {
     private var touchpad by mutableStateOf(false)
     private var forgot by mutableStateOf(false)
     private lateinit var view: AndroidView
+    private val typing = Typing({ _, _ -> }, {}).apply { mayControl = true }
     private val desk = Computer("1".repeat(64), "Desk", null, HostAddress.of("192.168.1.11", 8687)!!, HostSystem.Linux, listOf("aa:bb:cc:dd:ee:01"))
 
     /** Something like a desktop. */
@@ -62,7 +64,9 @@ class SessionScreenTest {
             view = LocalView.current
             val actions = SessionActions(hands, { done += "close" }, { done += "again" }, { done += "take over" }, { done += "try again" }, { done += "noticed" }, { done += "focus lost" })
             NovrinTheme(motion = false) {
-                SessionScreen(state, desktop, actions, "Desk", forgot, touchpad, { WakePart(desk, null, RemoteActions()) }) { SessionBar(state, touchpad, { touchpad = it }) }
+                SessionScreen(state, desktop, actions, "Desk", forgot, touchpad, { WakePart(desk, null, RemoteActions()) }) {
+                    SessionBar(state, touchpad, { touchpad = it }) { TypingPart(typing, desk.system, true, false) {} }
+                }
             }
         }
         rule.waitForIdle()
@@ -185,6 +189,11 @@ class SessionScreenTest {
             state = s; rule.waitForIdle()
             captureScreenRoboImage("build/outputs/roborazzi/session-$name-$what.png")
         }
+        state = open
+        typing.keys.toggle(KeyNames.CONTROL)
+        typing.lost = true
+        rule.waitForIdle()
+        captureScreenRoboImage("build/outputs/roborazzi/session-$name-keys.png")
     }
     @Test fun `pictures upright`(): Unit = draw("upright")
     @Test @Config(qualifiers = "w844dp-h390dp-land-xhdpi") fun `pictures across`(): Unit = draw("across")
