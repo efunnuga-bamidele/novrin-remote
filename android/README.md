@@ -17,6 +17,7 @@ system stay hidden under a menu or a question, and very long texts in the clipbo
   session, and `RemoteModel`, which holds what the screens show and works on without them.
 - The state of a computer ("Ready", "Asleep or off", "Not reached") comes from `RemoteModel.watch`: every 10 seconds, only
   while the list is on the screen, a connection that checks the certificate and closes without a word.
+- Android keeps no picture of the app for the list of recent apps. On Android 10 to 12 that also blocks your own screenshots.
 - A link never pairs by itself: `RemoteModel.ask` only remembers it, and `LinkQuestion` asks.
 - The tests draw every page and question into `app/build/outputs/roborazzi` (phone, large letters, tablet).
 
