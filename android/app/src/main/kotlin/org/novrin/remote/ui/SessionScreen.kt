@@ -114,7 +114,12 @@ private fun PictureOf(name: String, picture: ImageBitmap, size: IntSize, mayCont
     val fingers = remember(hands, slop, line) { Fingers(slop, line, hands) }
     val mouse = remember(hands, slop) { Mouse(slop, hands) }
     // Before it is drawn, so that no picture is seen in the place of another one
-    remember(fingers, size, picture.width, picture.height) { fingers.sight = fingers.sight.sized(size.width.toFloat(), size.height.toFloat(), picture.width, picture.height) }
+    val fitted = remember(fingers) { mutableListOf<IntSize>() }
+    val sizes = listOf(size, IntSize(picture.width, picture.height))
+    if (fitted != sizes) {
+        fitted.clear(); fitted += sizes
+        fingers.sight = fingers.sight.sized(size.width.toFloat(), size.height.toFloat(), picture.width, picture.height)
+    }
     SideEffect { fingers.touchpad = touchpad; fingers.mayControl = mayControl }
 
     val isFocused = LocalWindowInfo.current.isWindowFocused
