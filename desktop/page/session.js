@@ -158,7 +158,7 @@ export function show(session, computers) {
   if (now.status === "open" && begun !== now.number) { begun = now.number; place(); if (now.can.control) canvas.focus(); }
   if (now.status === "busy" && asked !== now.number) {
     asked = now.number;
-    ask({ title: "Take over?", words: now.words, yes: "Take over", no: "Leave it" }).then((yes) => { if (now?.status === "busy" && now.number === session.number) call(yes ? "takeOver" : "end"); asked = 0; });
-  } else if (before?.status === "busy" && now.status !== "busy") dropQuestion();
+    ask({ title: "Take over?", words: now.words, yes: "Take over", no: "Leave it" }).then((yes) => { if (now?.status === "busy" && now.number === session.number) call(yes ? "takeOver" : "end"); });
+  } else if (now.status !== "busy") { asked = 0; if (before?.status === "busy") dropQuestion(); }
   return true;
 }

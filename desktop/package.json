@@ -11,7 +11,9 @@
     "start": "electron .",
     "test": "node --test test/*.test.js",
     "try:engine": "node scripts/hidden.js try-engine.js",
-    "try:app": "node scripts/hidden.js try-app.js"
+    "try:app": "node scripts/hidden.js try-app.js",
+    "try:page": "node scripts/hidden.js try-page.js",
+    "look": "node scripts/hidden.js look.js"
   },
   "devDependencies": {
     "electron": "^39.8.10",

@@ -18,11 +18,12 @@ export function placeIn(box, point, holding = false) {
 }
 
 export const LARGEST = 7680;
-/** How large a picture to ask for: no larger than it is shown, so nothing travels in vain; in real size all there is. */
+/** How large a picture to ask for: no larger than it is shown and no larger than that screen is, so nothing travels in vain. */
 export function sideToAskFor(space, { real = false, ratio = 1, screen = null } = {}) {
-  if (real) return LARGEST;
+  const all = screen ? Math.max(screen.width, screen.height) : LARGEST;
+  if (real) return clamp(all, 320, LARGEST);
   const shown = screen ? shownSize(screen, space) : space;
-  return clamp(Math.ceil(Math.max(shown.width, shown.height) * ratio), 320, LARGEST);
+  return clamp(Math.min(all, Math.ceil(Math.max(shown.width, shown.height) * ratio)), 320, LARGEST);
 }
 
 /** Pixels of the wheel into notches; one notch is 100 pixels in Chromium. */

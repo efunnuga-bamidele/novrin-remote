@@ -32,9 +32,10 @@ test("a drag that leaves the picture ends at its edge", async () => {
   const { placeIn } = await page("geometry.js");
   assert.deepEqual(placeIn({ left: 100, top: 50, width: 800, height: 400 }, { x: 5000, y: -20 }, true), { x: 1, y: 0 });
 });
-test("asks for no larger picture than is shown, within what the other side takes", async () => {
+test("asks for no larger picture than is shown or than that screen has, within what the other side takes", async () => {
   const { sideToAskFor } = await page("geometry.js"), space = { width: 1000, height: 500 };
-  assert.equal(sideToAskFor(space, { ratio: 2, screen: { width: 1000, height: 1000 } }), 1000);
+  assert.equal(sideToAskFor(space, { ratio: 2, screen: { width: 3000, height: 3000 } }), 1000);
+  assert.deepEqual([sideToAskFor(space, { ratio: 2, screen: { width: 640, height: 384 } }), sideToAskFor(space, { real: true, screen: { width: 1920, height: 1080 } })], [640, 1920]);
   assert.deepEqual([sideToAskFor(space, { real: true }), sideToAskFor({ width: 10, height: 10 }), sideToAskFor({ width: 9000, height: 10 }, { ratio: 2 })], [7680, 320, 7680]);
 });
 
