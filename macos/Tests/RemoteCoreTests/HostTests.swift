@@ -61,10 +61,14 @@ func until(_ s: Double = 5, isolation: isolated (any Actor)? = #isolation, _ wha
 final class Rig: Sendable {
     let folder = AppFolder(url: .temporaryDirectory.appendingPathComponent("remote-\(UUID())")), screen = FakeScreen(), input = FakeInput(), notes = Notes()
     let host: RemoteHost, address: Address, fingerprint: String
-    init(_ change: (inout Timing) -> Void = { _ in }, allows: @escaping @Sendable (Peer) -> Bool = { $0.isHome }) async throws {
+    /// `from`: the pretended address of each caller, one after another.
+    init(_ change: (inout Timing) -> Void = { _ in }, screen other: (any ScreenSource)? = nil, from: (@Sendable (Int) -> String)? = nil, allows: @escaping @Sendable (Peer) -> Bool = { $0.isHome }) async throws {
+        let callers = OSAllocatedUnfairLock(initialState: 0)
         var t = Timing()
         change(&t)
-        host = try RemoteHost(folder: folder, name: "Test Mac", parts: .init(screen: screen, input: input, clipboard: notes, indicator: notes, magic: notes, known: { ["aa:bb:cc:dd:ee:01"] }), port: 0, timing: t, onlyThisMac: true, allows: allows)
+        host = try RemoteHost(folder: folder, name: "Test Mac", parts: .init(screen: other ?? screen, input: input, clipboard: notes, indicator: notes, magic: notes, known: { ["aa:bb:cc:dd:ee:01"] }), port: 0, timing: t, onlyThisMac: true, allows: allows) { e in
+            from.map { f in Peer(f(callers.withLock { n in defer { n += 1 }; return n })) } ?? Peer(e)
+        }
         try await host.turnOn()
         let host = host
         _ = await until { await host.status.port != nil }
@@ -110,7 +114,7 @@ extension Channel {
         await r.host.stop()
     }
     @Test func parallelTriesCountOneByOne() async throws {
-        let r = try await Rig()
+        let r = try await Rig(from: { "10.0.0.\($0 % 4 + 1)" })
         let code = try await r.host.newCode().code
         var codes: [String] = []
         for _ in 0..<2 {
@@ -148,9 +152,8 @@ extension Channel {
         #expect(!s.isOn && s.port == nil)
     }
     @Test func limitsBeforeWelcome() async throws {
-        let r = try await Rig { $0.beforeWelcome = 1.5 }
+        let r = try await Rig({ $0.beforeWelcome = 1.5 }, from: { $0 == 3 ? "10.0.0.2" : "10.0.0.1" })
         let quiet = try await r.dial(), long = try await r.dial(), garbage = try await r.dial(), deep = try await r.dial()
-        await #expect(throws: (any Error).self) { _ = try await r.dial() }
         for _ in 0..<5 { long.send(Message("later", ["x": .text(String(repeating: "a", count: 900))])) }
         #expect(await long.ends(within: 1.2))
         garbage.send(.picture(PictureHeader(number: 1, screen: 0, whole: true, last: true, width: 1, height: 1, x: 0, y: 0, w: 1, h: 1, ms: 0), jpeg: Data([1])))

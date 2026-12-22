@@ -89,7 +89,7 @@ final class SlowScreen: ScreenSource {
         await r.host.stop()
     }
     @Test func atMostEightWait() async throws {
-        let r = try await Rig()
+        let r = try await Rig(from: { "10.0.0.\($0 % 3 + 1)" })
         var all: [Channel] = []
         for _ in 0..<2 { for _ in 0..<4 { all.append(try await r.dial()) }; try await Task.sleep(for: .seconds(1.1)) }
         await #expect(throws: (any Error).self) { _ = try await r.dial() }

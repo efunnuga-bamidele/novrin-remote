@@ -174,7 +174,7 @@ extension ViewerSession { var over: Bool { if case .ended = state { true } else 
         #expect(p.heard.withLock { $0.last?.t } == "bye")
     }
     @Test func handsAndClipboard() async throws {
-        let r = try await Rig({ @Sendable in $0.look = 0.05 }), (all, c) = try await r.viewer(), mine = Notes(), s = ViewerSession(all, c.id, clipboard: mine)
+        let r = try await Rig({ @Sendable in $0.look = 0.05; $0.closing = 0.1 }), (all, c) = try await r.viewer(), mine = Notes(), s = ViewerSession(all, c.id, clipboard: mine)
         s.connect()
         #expect(await until { s.state == .open })
         for i in 0..<300 { s.send(.move(x: Double(i) / 300, y: 0.5)); if i % 100 == 99 { try await Task.sleep(for: .milliseconds(3)) } }
@@ -199,7 +199,7 @@ extension ViewerSession { var over: Bool { if case .ended = state { true } else 
         try s.getClipboard()
         #expect(await until { mine.get() == "from there" })
         r.input.may.withLock { $0 = false }
-        #expect(await until { !s.inputAllowed } && !s.mayControl && s.hint?.contains("does not allow control yet") == true)
+        #expect(await until { !s.locked && !s.inputAllowed } && !s.mayControl && s.hint?.contains("does not allow control yet") == true)
         r.screen.lock(true)
         #expect(await until { s.locked } && s.hint?.contains("locked") == true)
         await s.close()

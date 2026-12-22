@@ -72,9 +72,10 @@ public final class MacScreen: ScreenSource {
             return state.withLock { $0.setup = setup }
         }
         // a new one always begins with a whole picture, even of a screen where nothing moves
-        await stop()
-        guard let id = UInt32(setup.screen), system.displays().contains(where: { $0.id == id }) else { throw Problem.hostTrouble(nil) }
-        let turn = state.withLock { s in s.turn += 1; s.deliver = deliver; return s.turn }
+        let (turn, before) = state.withLock { s in s.turn += 1; defer { (s.capture, s.setup) = (nil, nil) }; return (s.turn, s.capture) }
+        await before?.stop()
+        // somebody may have stopped it, or started another, while the old one took its time
+        guard state.withLock({ $0.turn == turn }), let id = UInt32(setup.screen), system.displays().contains(where: { $0.id == id }) else { throw Problem.hostTrouble(nil) }
         let new = try await system.capture(id, setup, deliver: { [weak self] shot in
             self?.state.withLock { $0.turn == turn ? $0.deliver : nil }?(shot)
         }, stopped: { [weak self] byOwner in
