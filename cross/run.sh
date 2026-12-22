@@ -30,7 +30,7 @@ NOVRIN_CROSS_HOST=$first mac seesAndControlsTheDesktop
 for one in "paired mac Cross Mac" "did move" "did left down" "did left up" "did scroll 0 -3" "did KeyA down" "did KeyA up" "did text héllo 👋" "clipboard from the Mac" "did ShiftLeft down" "did ShiftLeft up"; do has "$work/host" "$one"; done
 
 echo "== Windows/Linux sees and controls the Mac"
-NOVRIN_CROSS_FILE="$work/link" mac isSeenAndControlledByTheDesktop & other=$!
+NOVRIN_CROSS_FILE="$work/link" mac isSeenAndControlled & other=$!
 for _ in $(seq 200); do [ -s "$work/link" ] && break; sleep 0.1; done
 node "$here/desktop-viewer.js" "$(cat "$work/link")"
 wait $other
@@ -42,11 +42,24 @@ node "$here/desktop-viewer.js" "$second"
 echo "== The Mac teaches the waker"
 NOVRIN_CROSS_WAKER=$(link "$work/waker") mac pairsWithTheWakerAndTeachesIt
 
-if [ -n "${ANDROID_HOME:-}" ] && [ -d "$here/../android" ]; then
+if [ -n "${ANDROID_HOME:-}" ]; then
+  phone() { # sees host $1; pairs with waker $2, if given
+    (unset NOVRIN_CROSS_HOST NOVRIN_CROSS_WAKER NOVRIN_CROSS_FILE # sh keeps what stood before a function
+      cd "$here/../android" && NOVRIN_CROSS_HOST=$1 ${2:+env NOVRIN_CROSS_WAKER="$2"} ./gradlew --no-daemon --console=plain testDebugUnitTest --tests '*CrossTest' --rerun >"$work/phone" 2>&1) || { tail -40 "$work/phone"; exit 1; }
+    grep -h "tests=" "$here"/../android/app/build/test-results/testDebugUnitTest/*CrossTest.xml | sed 's/.*tests="\([0-9]*\)" skipped="\([0-9]*\)".*/tests \1, skipped \2/'
+    grep -h "^picture\|CDATA\[picture" "$here"/../android/app/build/test-results/testDebugUnitTest/*CrossTest.xml | sed 's/.*CDATA\[//'
+  }
   echo "== Android sees and controls Windows/Linux, and pairs with the waker"
-  cd "$here/../android"
-  NOVRIN_CROSS_HOST=$(link "$work/host" "$second") NOVRIN_CROSS_WAKER=$(link "$work/waker") ./gradlew --no-daemon --console=plain testDebugUnitTest --tests '*CrossTest' --rerun
-  has "$work/host" "paired android"
+  phone "$(link "$work/host" "$second")" "$(link "$work/waker")"
+  for one in "paired android Phone" "clipboard from the phone"; do has "$work/host" "$one"; done
+  echo "== Android sees and controls the Mac"
+  rm "$work/link"
+  NOVRIN_CROSS_FILE="$work/link" mac isSeenAndControlled & other=$!
+  for _ in $(seq 200); do [ -s "$work/link" ] && break; sleep 0.1; done
+  phone "$(cat "$work/link")"
+  wait $other
+else
+  echo "== Android left out: ANDROID_HOME is not set"
 fi
 exec 9>&-
 for _ in $(seq 50); do grep -q "^knows" "$work/waker" && break; sleep 0.1; done

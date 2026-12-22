@@ -28,19 +28,19 @@ import Testing
         try await Task.sleep(for: .milliseconds(200))
         await s.close()
     }
-    @Test(.enabled(if: given("NOVRIN_CROSS_FILE") != nil)) func isSeenAndControlledByTheDesktop() async throws {
+    @Test(.enabled(if: given("NOVRIN_CROSS_FILE") != nil)) func isSeenAndControlled() async throws {
         let r = try await Rig()
         r.screen.s.withLock { $0.real = true }
         r.notes.put("from the Mac")
         try #require(try await r.host.newCode().links.first).text.write(toFile: Self.given("NOVRIN_CROSS_FILE")!, atomically: true, encoding: .utf8)
-        #expect(await until(20) { await r.host.status.devices.count == 1 })
+        #expect(await until(45) { await r.host.status.devices.count == 1 })
         try await r.host.set([.see, .control, .clipboard], for: try #require(await r.host.status.devices.first).id)
         #expect(await until(20) { r.input.got.contains(.text("héllo 👋")) })
         #expect(await until(20) { r.input.got.last == .key("ShiftLeft", down: false) })
         #expect(r.input.got == [.move(x: 0.25, y: 0.75), .button(.left, down: true, x: 0.25, y: 0.75), .button(.left, down: false, x: 0.25, y: 0.75), .scroll(dx: 0, dy: -3), .key("KeyA", down: true), .key("KeyA", down: false), .text("héllo 👋"), .key("ShiftLeft", down: true), .key("ShiftLeft", down: false)])
         #expect(await until { await r.host.status.viewer == nil })
         let d = try #require(await r.host.status.devices.first)
-        #expect(d.name == "Desk PC" && d.kind == "windows")
+        #expect(["Desk PC windows", "Phone android"].contains("\(d.name) \(d.kind)"))
         await r.host.stop()
     }
     @Test(.enabled(if: given("NOVRIN_CROSS_WAKER") != nil)) func pairsWithTheWakerAndTeachesIt() async throws {
