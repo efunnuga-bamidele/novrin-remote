@@ -85,6 +85,19 @@ Then the viewer tries to connect for 90 seconds and says what it is doing. It ca
 
 The waker speaks this same protocol with the same pairing, answers `welcome` with `"system":"waker"`, no screens and no rights, and refuses everything but `wake`, `remember` and `bye`.
 
+### Details that every side has to do the same way
+
+- `remember` is answered with `{"t":"remembered"}`. `wake` for a MAC the helper does not know gives the error `unauthorized`, more than one a second gives `busy`; the line stays open after both.
+- `why` in `bye` is `off`, `disconnected`, `taken_over` or `removed`. Anything else counts as `disconnected`.
+- `no_screen_permission` after `view` does not end the session; every other error before `welcome` does.
+- KB and MB are 1024-based. "1000 characters" are Unicode code points; longer texts are ignored whole.
+- The first five wrong codes give `wrong_code`, then `too_many_tries` until a new code is shown.
+- Screen `width` and `height` are pixels.
+- The viewer may fetch the host's clipboard when its user presses "Get clipboard": `{"t":"get_clipboard"}`, answered with `clipboard` (empty text when there is no text). Only with `clipboard`; otherwise it is ignored.
+- A device that connects again takes the place of its own older session without `take_over`.
+- Letting go of a key or button always gets through, whatever the limits.
+- Lines that only wake count in the list of connections, not in the visible sign; at most 8 at once.
+
 ## What each system allows
 
 | Host | See | Control | Limits |
