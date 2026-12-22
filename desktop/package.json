@@ -6,11 +6,9 @@
   "author": "BJTM Technologies",
   "license": "MIT",
   "private": true,
-  "main": "src/main.js",
   "scripts": {
-    "start": "electron .",
     "test": "node --test test/*.test.js",
-    "try:engine": "electron scripts/try-engine.js"
+    "try:engine": "electron scripts/try-engine.js --use-mock-keychain"
   },
   "devDependencies": {
     "electron": "^39.8.10",
