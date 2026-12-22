@@ -65,7 +65,16 @@ function createBridge({ host, viewer, start, clipboard, send, quit = () => {} })
   const trouble = (error) => { if (error?.kind !== "stopped") notice("trouble", problemOf(error).message); };
   const using = (work) => (session ? work(session) ?? true : false);
 
-  host.on("change", changed);
+  /** A connected device sees this window and can click in it. So it can neither read a new code here nor give itself more rights. */
+  function alone(what) {
+    const { connected } = host.state();
+    if (connected) throw new Trouble("connected", `${connected.name} is connected and could use this window too. Disconnect it first, then ${what}.`);
+  }
+  host.on("change", () => {
+    const { connected, pairing } = host.state();
+    if (connected && pairing) host.stopPairing();
+    changed();
+  });
   viewer.on("change", changed);
   host.on("paired", ({ name }) => notice("paired", `${name} is paired with this computer now.`));
   host.on("trouble", trouble);
@@ -103,8 +112,12 @@ function createBridge({ host, viewer, start, clipboard, send, quit = () => {} })
   const commands = {
     state,
     turnOn: () => opening(host.turnOn()), turnOff: () => host.turnOff().then(() => { hostProblem = null; changed(); }),
-    startPairing: () => host.startPairing(), stopPairing: () => host.stopPairing(),
-    setRights: (device, rights) => host.setRights(device, rights), removeDevice: (device) => host.removeDevice(device), forgetCard: (mac) => host.forgetCard(mac),
+    startPairing: () => { alone("show a code"); return host.startPairing(); }, stopPairing: () => host.stopPairing(),
+    setRights(device, rights) {
+      const had = host.state().devices.find((one) => one.id === device)?.rights ?? [];
+      if (rights.some((one) => !had.includes(one))) alone("allow more");
+      return host.setRights(device, rights);
+    }, removeDevice: (device) => host.removeDevice(device), forgetCard: (mac) => host.forgetCard(mac),
     disconnect: () => host.disconnect(), giveClipboard: () => host.sendClipboard(),
     pair: (how) => viewer.pair(how), rename: (computer, name) => viewer.rename(computer, name), forget: (computer) => viewer.forget(computer),
     check: (computer) => viewer.check(computer), checkAll: () => viewer.checkAll(), remember: (computer) => viewer.remember(computer),
