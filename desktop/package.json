@@ -1,0 +1,118 @@
+{
+  "name": "novrin-remote-desktop",
+  "productName": "Novrin Remote",
+  "version": "0.1.0",
+  "description": "See, control and wake your own computers from your other devices",
+  "author": "BJTM Technologies",
+  "homepage": "https://github.com/efunnuga-bamidele/novrin-remote",
+  "license": "MIT",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "try:engine": "node scripts/hidden.js try-engine.js",
+    "try:app": "node scripts/hidden.js try-app.js",
+    "try:page": "node scripts/hidden.js try-page.js",
+    "look": "node scripts/hidden.js look.js",
+    "icon": "node scripts/hidden.js make-icon.js",
+    "dist:win": "electron-builder --win nsis --x64 --publish never",
+    "dist:linux": "electron-builder --linux AppImage rpm --x64 --publish never",
+    "dist:appimage": "electron-builder --linux AppImage --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^39.8.10",
+    "electron-builder": "^26.18.0"
+  },
+  "allowScripts": {
+    "electron@39.8.10": true,
+    "electron-winstaller": false
+  },
+  "desktopName": "novrin-remote.desktop",
+  "build": {
+    "appId": "org.novrin.remote.desktop",
+    "productName": "Novrin Remote",
+    "artifactName": "NovrinRemote-${version}-${os}-${arch}.${ext}",
+    "files": [
+      "src/**",
+      "page/**",
+      "assets/**",
+      "linux/**",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "src/system/helpers/**"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "packaging"
+    },
+    "protocols": [
+      {
+        "name": "Novrin Remote",
+        "schemes": [
+          "novrinremote"
+        ]
+      }
+    ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.png",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Novrin Remote",
+      "include": "packaging/installer.nsh"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "rpm",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "Utility",
+      "icon": "assets/icon.png",
+      "executableName": "novrin-remote",
+      "syncDesktopName": true,
+      "maintainer": "BJTM Technologies",
+      "synopsis": "See, control and wake your own computers"
+    },
+    "rpm": {
+      "afterInstall": "packaging/after-install.sh",
+      "fpm": [
+        "--depends=python3",
+        "linux/60-novrin-remote.rules=/usr/lib/udev/rules.d/60-novrin-remote.rules"
+      ]
+    },
+    "toolsets": {
+      "appimage": "1.0.3",
+      "nsis": "1.2.1"
+    }
+  }
+}

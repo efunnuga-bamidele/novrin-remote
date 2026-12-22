@@ -1,0 +1,5 @@
+body { margin: 0; height: 100vh; padding: 0 12px; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 12px; background: #7C1650; color: #fff; font: 14px system-ui, sans-serif; }
+p { margin: 0; flex: 1; min-width: 0; white-space: nowrap; }
+strong { display: inline-block; max-width: calc(100% - 9.5em); overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+button { flex: none; padding: 4px 12px; border: 1px solid #fff; border-radius: 6px; background: #fff; color: #7C1650; font: inherit; }
+button:focus-visible { outline: 2px solid #FF9CCB; outline-offset: 2px; }

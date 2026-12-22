@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Novrin Remote</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+<div class="backdrop" aria-hidden="true"></div>
+<div id="shell">
+  <header id="side"></header>
+  <main id="main" tabindex="-1"></main>
+</div>
+<section id="session" aria-label="The other computer" hidden>
+  <div id="bar" class="bar" role="toolbar" aria-label="Session" tabindex="-1"></div>
+  <div id="special" class="bar special" role="toolbar" aria-label="Special keys" hidden></div>
+  <div id="stage"><canvas id="picture" width="0" height="0" tabindex="0" role="application"></canvas><div id="over" class="over" hidden></div></div>
+  <p id="hint" class="hint" role="status"></p>
+</section>
+<p id="said" role="status"></p>
+<dialog id="ask" aria-labelledby="ask-title" aria-describedby="ask-text">
+  <form method="dialog">
+    <h2 id="ask-title"></h2>
+    <p id="ask-text"></p>
+    <div class="field" id="ask-field"><label for="ask-value">Name</label><input id="ask-value" maxlength="60" autocomplete="off"></div>
+    <div class="row end"><button class="chip" value="no" id="ask-no">Cancel</button><button class="chip strong" value="yes" id="ask-yes"></button></div>
+  </form>
+</dialog>
+</html>
