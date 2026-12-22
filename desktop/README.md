@@ -8,7 +8,8 @@ See, control and wake your own computers from your other devices. Off until its 
 ## What works where, honestly
 
 **Windows 10 and 11.** One PowerShell process with a fixed script moves the mouse and types.
-- It cannot reach windows that run as administrator, the lock screen or permission questions, and Windows does not say so.
+- It cannot reach windows that run as administrator, the lock screen or permission questions, and Windows does not always say so.
+- When such a window or the lock screen comes to the front while the viewer holds a key, Windows can refuse to let the key go. It is tried again until Windows takes it, but for one second only when the app quits or this computer is no longer to be seen. Where Windows claims to have taken it and has not, the key stays down until somebody presses it at the computer.
 - Where a company's rules forbid PowerShell scripts, the computer can be seen but not controlled; the app says so.
 - Somebody at the computer wins for one second. There is no keyboard hook, so while the viewer moves the mouse without a break, only the mouse at the computer is noticed; typing there is noticed at the next short break.
 

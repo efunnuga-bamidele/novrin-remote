@@ -157,6 +157,19 @@ test("the text for Windows: C# 5, balanced, ASCII, warnings ignored; fixed comma
   assert.deepEqual(open, []);
   assert.match(bare, /while \(\(line = Next\(\)\) != null\) \{ lock \(Gate\) \{ if \(!over\) Do\(line\); \} \}/); // after the end nothing that waits is done
   assert.doesNotMatch(bare, /ReadLine/);
+  // Windows may refuse input. So its answer is looked at, what is down stays on the list until it was let go, and that is tried again.
+  const body = (name) => { const all = bare.split(new RegExp(`static \\w+ ${name}\\(`)); assert.equal(all.length, 2, name); return all[1].split(/\n {8}\}/)[0]; };
+  assert.equal(bare.match(/\bSendInput\(/g).length, 2, "its declaration and one use");
+  assert.match(body("Send"), /uint count = SendInput\([^]*if \(count > 0\)\s*\{\s*own = [^}]*\}\s*return count == packets\.Length;/);
+  assert.equal(bare.match(/\.Remove\(/g).length, 1);
+  assert.match(body("Change"), /bool done = Send\(packet\);\s*if \(!done\) \{ if \(!down\) list\[what\] = true; \}\s*else if \(down\) list\[what\] = false;\s*else list\.Remove\(what\);/);
+  assert.match(body("Button"), /return Change\(Pressed, which, down, /);
+  assert.match(body("Key"), /return Change\(Keys, code, down, /);
+  assert.match(body("Move"), /if \(!Send\([^]*\) return false;[^]*Targets\.Enqueue/);
+  assert.match(body("Watch"), /lock \(Gate\) \{ Local\(\); LetGo\(false\); /);
+  assert.match(body("ReleaseAll"), /LetGo\(true\);\s*for \(int left = Tries; left > 0 && Keys\.Count \+ Pressed\.Count > 0; left--\) \{ Thread\.Sleep\(Pause\); LetGo\(true\); \}/);
+  const [, tries, pause] = bare.match(/const int Tries = (\d+), Pause = (\d+);/), [, kill] = fs.readFileSync(path.join(__dirname, "../src/system/sink.js"), "utf8").match(/\bKILL = (\d+)/);
+  assert.ok(tries > 1 && tries * pause <= kill / 2, "done before it is killed");
   assert.match(ps, /-IgnoreWarnings/);
   assert.doesNotMatch(ps, /\$args|param|Invoke-Expression|iex/i);
   const [file, args] = COMMANDS.win32();
