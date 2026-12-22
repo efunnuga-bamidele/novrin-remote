@@ -1,0 +1,50 @@
+// The listening side: who may knock, how often, and how long a stranger may stay. Everything here happens before anybody is known.
+"use strict";
+const net = require("node:net");
+const tls = require("node:tls");
+const { Line } = require("../protocol/line");
+const { isAllowed, plain } = require("../protocol/networks");
+
+const LIMITS = { early: 10_000, waiting: 8, perSecond: 4 };
+
+/**
+ * `greet(line)` gets every new connection; line.welcomed() frees its place among the strangers.
+ * `peerOf` gives the address of the caller as the system knows it (for tests).
+ */
+function createDoor({ identity, greet, limits, times, peerOf = (socket) => socket.remoteAddress }) {
+  const { early, waiting: most, perSecond } = { ...LIMITS, ...limits };
+  const secureContext = tls.createSecureContext({ key: identity.key, cert: identity.cert, minVersion: "TLSv1.2" });
+  const waiting = new Set(), lines = new Set(), knocks = new Map();
+
+  function mayKnock(address) {
+    const now = Date.now(), recent = (knocks.get(address) ?? []).filter((at) => now - at < 1000);
+    if (knocks.size > 500) for (const [one, at] of knocks) if (now - at.at(-1) >= 1000) knocks.delete(one);
+    if (recent.length >= perSecond) return false;
+    knocks.set(address, [...recent, now]);
+    return true;
+  }
+  const server = net.createServer((raw) => {
+    const address = peerOf(raw);
+    raw.on("error", () => {});
+    if (!isAllowed(address) || !mayKnock(plain(address)) || waiting.size >= most) return raw.destroy();
+    const socket = new tls.TLSSocket(raw, { isServer: true, secureContext });
+    socket.disableRenegotiation();
+    const line = new Line(socket, { early: true, times });
+    const leave = () => { clearTimeout(timer); waiting.delete(line); };
+    const timer = setTimeout(() => line.cut(), early);
+    line.welcomed = () => { leave(); line.open(); };
+    line.on("close", () => { leave(); lines.delete(line); });
+    waiting.add(line);
+    lines.add(line);
+    greet(line);
+  });
+  return {
+    listen: (port, bind) => new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen({ port, host: bind }, () => { server.off("error", reject); server.on("error", () => {}); resolve(server.address().port); });
+    }),
+    /** Closes the door and cuts whoever is still there. */
+    close: () => new Promise((resolve) => { server.close(() => resolve()); for (const line of [...lines]) line.cut(); }),
+  };
+}
+module.exports = { createDoor };
