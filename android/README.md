@@ -2,13 +2,16 @@
 
 **Not finished.** The app pairs with computers and wakers (address and code, link, or QR code), lists, renames, forgets
 and wakes them. It shows the screen of a computer and controls it: fingers (directly or as a touchpad), a mouse, a
-hardware touchpad, a real keyboard, the on-screen keyboard, and a row of special keys. Not there yet: the choice of the
-screen, the clipboard, Lock and Sleep. What the app will do is in `../docs/design.md`.
+hardware touchpad, a real keyboard, the on-screen keyboard, and a row of special keys. "More" has the choice of the
+screen, the clipboard in both directions, Lock and Sleep. What the app will do is in `../docs/design.md`.
 
 Tried only in tests on a Mac (Robolectric, a host played by the test), never on a device: everything about seeing and
-controlling, above all real on-screen keyboards, how much room they leave, and Back while one is open.
+controlling, above all real on-screen keyboards, how much room they leave, Back while one is open, whether the bars of the
+system stay hidden under a menu or a question, and very long texts in the clipboard.
 
 - `ui/Typing.kt` sends keys and text no faster than a host takes them, and says so when text did not get there.
+- `ui/More.kt` is the only place that touches the phone's clipboard, only as plain text. Text that the computer sends
+  without being asked waits in `SessionHolder` for a yes; the question shows only its length. It is never logged or saved.
 - `core` has no Android in it: messages, codes, addresses. `net`: the line. `data`: what is kept. `model`: waking, the
   session, and `RemoteModel`, which holds what the screens show and works on without them.
 - A link never pairs by itself: `RemoteModel.ask` only remembers it, and `LinkQuestion` asks.
