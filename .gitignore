@@ -1,0 +1,10 @@
+.DS_Store
+.build/
+dist/
+build/
+node_modules/
+.gradle/
+.kotlin/
+local.properties
+__pycache__/
+*.pyc

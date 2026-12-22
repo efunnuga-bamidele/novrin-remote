@@ -1,0 +1,30 @@
+{
+  "typed_code": "7k3qm-x9t2b",
+  "code": "7K3QMX9T2B",
+  "fingerprint": "8dede7cc79da1664c715a1bc8eb9b3f3bdb0afb765c04e6d955226370ed5b312",
+  "name": "My phone ☎",
+  "viewer_proof": "f6e8d26cdaa710eee6845fcab560da5c8a67b75600173ba47ca398c0bb293645",
+  "token": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "host_proof": "94ced71ef5e9f6a3843776fcb1584492c236f19f54194999bdb2aa265c416825",
+  "link": "novrinremote://pair?h=10.66.0.2&p=8687&f=8dede7cc79da1664c715a1bc8eb9b3f3bdb0afb765c04e6d955226370ed5b312&c=7K3QMX9T2B",
+  "ping_frame": "01000000127b2274223a2270696e67222c226e223a317d",
+  "picture_frame": {
+    "hex": "020000001c0000000700030000064003840000000006400384000004d2ffd8ffd9",
+    "number": 7,
+    "screen": 0,
+    "whole": true,
+    "last": true,
+    "width": 1600,
+    "height": 900,
+    "x": 0,
+    "y": 0,
+    "w": 1600,
+    "h": 900,
+    "ms": 1234,
+    "jpeg_bytes": 4
+  },
+  "magic_packet": {
+    "mac": "aa:bb:cc:dd:ee:ff",
+    "hex": "ffffffffffffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeffaabbccddeeff"
+  }
+}
