@@ -44,6 +44,7 @@ finish(async () => {
     forget: async () => { await click("#ask-no"); await wait(50); await click("[data-do=forget]"); },
     hereoff: async () => { await click("#ask-no"); await at("here"); state(base); },
     here: () => state({ ...base, host: full }),
+    herecode: async () => { state({ ...base, host: { ...full, connected: null, pairing: { code: "TYAEPH2YF8", shown: "TYAEP-H2YF8", expires: now + 600000, links: full.addresses.map((address) => ({ address, link: `novrinremote://pair?h=${address}&p=47600&f=${"a1".repeat(32)}&c=TYAEPH2YF8` })) } } }); await wait(100); await page("document.querySelector('.shown-code').scrollIntoView()"); },
     heretrouble: () => state({ ...base, host: { ...full, connected: null, pairing: { code: "TYAEPH2YF8", shown: "TYAEP-H2YF8", expires: now + 600000, links: [{ address: "192.168.1.20", link: `novrinremote://pair?h=192.168.1.20&p=47600&f=${"a1".repeat(32)}&c=TYAEPH2YF8` }] }, input: { ready: false, localWins: false, problem: "Novrin Remote may not use mouse and keyboard on this computer yet, so your devices only see it." } } }),
     remove: async () => { await page("document.querySelector('[data-do=removeDevice]').scrollIntoView()"); await click("[data-do=removeDevice]"); },
     settings: async () => { await click("#ask-no"); await at("settings"); state({ ...base, notice: "A notice from the app stands here." }); },

@@ -227,3 +227,9 @@ dialog .field { margin-top: 1rem; }
 .over { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 1rem; padding: 1.5rem; text-align: center; }
 .over p { max-width: 32rem; padding: .7rem 1.2rem; border-radius: .8rem; background: rgb(48 8 30 / .9); font-size: 1.0625rem; }
 .hint { flex: none; padding: .4rem .8rem; font-size: .8125rem; background: rgb(48 8 30 / .85); }
+
+/* The link of a code: a camera reads the picture, so it stays dark on white in every look. One module is 4 pixels wide. */
+.pairing-link { display: flex; align-items: center; gap: 1rem; }
+.pairing-link > .copy { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
+.qr { flex: none; border-radius: .6rem; }
+@media (max-width: 36rem) { .pairing-link { flex-direction: column; align-items: stretch; } .pairing-link > .copy { flex: none; } .qr { align-self: center; } }

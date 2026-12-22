@@ -114,6 +114,22 @@ test("pictures of a session that is over are not drawn", async () => {
   assert.deepEqual(did, ["size 10", "draw new", "2/1 true"]);
 });
 
+test("one notch of the wheel is three lines, and turned up is positive as in the design", async () => {
+  const { lines } = await page("geometry.js");
+  assert.deepEqual([lines(120), lines(-120), lines(30), lines(0), lines(1e6)], [3, -3, 0.75, 0, 50]);
+});
+test("only wakers are asked to remember a computer, and only one that can be woken", async () => {
+  const { wakersFor } = await page("wakers.js"), nas = { id: "n", system: "waker", canWake: false }, desk = { id: "d", system: "windows", canWake: true }, old = { id: "o", system: "linux", canWake: false };
+  assert.deepEqual(["d", "o", "n", "gone"].map((id) => wakersFor(id, [nas, desk, old])), [[nas], [], [], []]);
+  assert.deepEqual(wakersFor("d", [desk, old]), []);
+});
+test("QR codes: module for module what the encoder of macOS makes, for every version", async () => {
+  const { qr } = await page("qr.js"), reference = require("./qr/reference.json"), size = (text) => (qr(text).length - 17) / 4;
+  assert.deepEqual(reference.map(({ text }) => size(text)), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  for (const { text, rows } of reference) assert.deepEqual(qr(text).map((row) => BigInt(`0b1${row.join("")}`).toString(16)), rows, text);
+  assert.throws(() => qr("x".repeat(214)), RangeError);
+});
+
 test("the command for the AppImage has the very rule the package installs", async () => {
   const { RULE } = await page("rule.js"), name = "60-novrin-remote.rules";
   const lines = fs.readFileSync(path.join(__dirname, "../linux", name), "utf8").split("\n").filter((line) => line.trim() && !line.startsWith("#"));

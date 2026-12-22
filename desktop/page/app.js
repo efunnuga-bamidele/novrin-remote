@@ -3,6 +3,8 @@ import { h, fill } from "./dom.js";
 import { emblem, sign, sprite } from "./emblems.js";
 import { ask, call, say } from "./talk.js";
 import { RULE } from "./rule.js";
+import { drawQr } from "./qr.js";
+import { wakersFor } from "./wakers.js";
 import * as session from "./session.js";
 
 const $ = (id) => document.getElementById(id);
@@ -65,14 +67,14 @@ const pages = {
         h("div", null, h("p", { class: "name" }, connected.name), h("p", { class: "small" }, `since ${time(connected.since)}`)),
         row(host.devices.find((one) => one.id === connected.id)?.rights.includes("clipboard") && chip("giveClipboard", "Send my clipboard there"), chip("disconnect", "Disconnect", { class: "chip strong" })))),
       host.on && h("section", { class: "group" }, h("h2", null, "Add a device"), h("div", { class: "card stack" }, pairing
-        ? [h("p", null, "Enter this code on the other device, with the address above, or open the link there."), h("p", { class: "shown-code" }, pairing.shown),
-          (pairing.links ?? []).map((one) => h("code", { class: "copy" }, one.link)), h("p", { class: "small" }, `Good for one device, until ${new Date(pairing.expires).toLocaleTimeString([], { timeStyle: "short" })}.`), row(chip("stopPairing", "Hide the code"))]
+        ? [h("p", null, "Enter this code on the other device, with the address above, or scan the picture or open the link there."), h("p", { class: "shown-code" }, pairing.shown),
+          pairing.links.map((one) => h("div", { class: "pairing-link", "data-key": one.address }, h("canvas", { class: "qr", role: "img", "aria-label": `QR code of the link for ${one.address}`, "data-qr": one.link }), h("code", { class: "copy" }, one.link))), h("p", { class: "small" }, `Good for one device, until ${new Date(pairing.expires).toLocaleTimeString([], { timeStyle: "short" })}.`), row(chip("stopPairing", "Hide the code"))]
         : [h("p", null, "A code lets one of your own devices in. Give it to nobody else."), row(chip("startPairing", "Show a code", { class: "chip strong" }))])),
       h("section", { class: "group" }, h("h2", null, "Devices that may connect"), host.devices.length ? h("ul", { class: "cards one" }, host.devices.map((one) => h("li", { class: "card stack", "data-key": one.id },
         h("div", { class: "row" }, h("div", null, h("p", { class: "name" }, one.name), h("p", { class: "small" }, `Paired ${time(one.paired)}${one.seen ? `, last here ${time(one.seen)}` : ""}`)), chip("removeDevice", "Remove…", { "data-id": one.id })),
         h("div", { class: "rights", role: "group", "aria-label": `What ${one.name} may do` }, RIGHTS.map(([right, words]) => h("label", null, h("input", { type: "checkbox", class: "switch", role: "switch", "data-device": one.id, value: right, checked: one.rights.includes(right) }), words)))))) : h("p", { class: "card empty" }, "None yet.")),
       host.cards.length > 0 && h("section", { class: "group" }, h("h2", null, "Computers this one can wake"), h("ul", { class: "cards one" }, host.cards.map((one) => h("li", { class: "card row", "data-key": one.mac },
-        h("div", null, h("p", { class: "name" }, one.name ?? "A computer"), h("p", { class: "small" }, one.mac)), chip("forgetCard", "Forget", { "data-id": one.mac }))))),
+        h("div", null, h("p", { class: "name" }, one.name), h("p", { class: "small" }, one.mac)), chip("forgetCard", "Forget", { "data-id": one.mac }))))),
       h("section", { class: "group" }, h("h2", null, "Last connections"), host.connections.length ? h("ul", { class: "card lines" }, host.connections.slice(0, 20).map((one) => h("li", { class: "row" }, h("span", null, one.name), h("span", { class: "small" }, `${time(one.from)} · ${howLong(one.seconds)}`)))) : h("p", { class: "card empty" }, "None yet."))];
   },
   settings: () => [
@@ -94,8 +96,8 @@ function render() {
   document.title = inSession ? `${state.session.name} – Novrin Remote` : "Novrin Remote";
   fill($("side"), h("div", { class: "brand" }, emblem("remote"), "Novrin Remote"),
     h("nav", { "aria-label": "Sections" }, h("ul", null, SECTIONS.map(([id, words, look]) => h("li", { class: id === "settings" && "last" }, h("a", { href: `#${id}`, "aria-current": id === section && "page" }, emblem(look), words))))));
-  const words = state.notice?.words ?? state.notice;
-  fill($("main"), h("div", { class: "page" }, words && banner(words), pages[section]()));
+  fill($("main"), h("div", { class: "page" }, state.notice && banner(state.notice), pages[section]()));
+  for (const canvas of $("main").querySelectorAll("canvas[data-qr]")) drawQr(canvas, canvas.dataset.qr);
   for (const input of $("main").querySelectorAll("input[type=checkbox], input[type=radio]")) input.checked = input.hasAttribute("checked"); // what the app says, not what was last clicked
 }
 
@@ -103,12 +105,14 @@ const byId = (id) => state.computers.find((one) => one.id === id);
 async function added(id) {
   if (!id) return;
   adding = null;
+  state = await call("state") ?? state; // the answer to "pair" comes before the event with the new list
   render();
-  if (state.computers.length < 2) return;
-  const name = byId(id)?.name ?? "this computer";
-  if (!await ask({ title: `Let your other computers wake ${name}?`, words: `They get its network address, so one that is on can wake ${name} when you are elsewhere.`, yes: "Let them", no: "No" })) return;
+  const wakers = wakersFor(id, state.computers).map((one) => one.name).join(", ");
+  if (!wakers) return;
+  const { name } = byId(id);
+  if (!await ask({ title: `Let ${wakers} wake ${name}?`, words: `The network address of ${name} is kept there, so ${name} can be woken when you are elsewhere.`, yes: "Allow", no: "No" })) return;
   const told = await call("remember", id);
-  if (told) say(told.length ? `${told.length === 1 ? "One computer" : `${told.length} computers`} can wake ${name} now.` : "None of your other computers could take it now.");
+  if (told) say(told.map((one) => one.words).join(" "));
 }
 const DO = {
   add: () => { adding = "code"; render(); $("address").focus(); },
