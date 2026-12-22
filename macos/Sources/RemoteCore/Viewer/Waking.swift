@@ -23,6 +23,8 @@ struct WakeClock: Sendable {
     @ObservationIgnored private var task: Task<Void, Never>?
 
     public convenience init(_ computers: Computers, _ id: UUID) { self.init(computers, id, sender: BroadcastSender(), clock: .real) }
+    /// `sender`: something that only pretends, to try things out.
+    public convenience init(_ computers: Computers, _ id: UUID, sender: any MagicSender) { self.init(computers, id, sender: sender, clock: .real) }
     init(_ computers: Computers, _ id: UUID, sender: any MagicSender, clock: WakeClock) { (self.computers, self.id, self.sender, self.clock, timing) = (computers, id, sender, clock, computers.timing) }
 
     public func start() {

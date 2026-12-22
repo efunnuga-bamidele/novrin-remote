@@ -144,5 +144,14 @@ public struct KeychainTokens: TokenStore {
             } catch { channel.cancel(); throw error }
         } catch { note(error, for: id); throw error }
     }
+    /// Whether it answers with its own certificate now; nil when it does. Nothing is said to it.
+    public func look(_ id: UUID) async -> Problem? {
+        guard let c = self[id] else { return .notReached }
+        do {
+            try await Channel.dial(c.address, pin: c.fingerprint, timeout: timing.helper).channel.cancel()
+            if problems[id] == .otherCertificate { problems[id] = nil }
+            return nil
+        } catch { note(error, for: id); return error as? Problem ?? .notReached }
+    }
     func note(_ e: any Error, for id: UUID) { if let p = e as? Problem, [.tokenRefused, .otherCertificate].contains(p), self[id] != nil { problems[id] = p } }
 }

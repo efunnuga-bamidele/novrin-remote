@@ -1,7 +1,11 @@
 import Foundation
 
 /// Who is connected now.
-public struct ConnectedViewer: Sendable, Equatable { public let deviceID, name, kind: String; public let since: Date }
+public struct ConnectedViewer: Sendable, Equatable {
+    public let deviceID, name, kind: String
+    public let since: Date
+    public init(deviceID: String, name: String, kind: String, since: Date) { (self.deviceID, self.name, self.kind, self.since) = (deviceID, name, kind, since) }
+}
 
 /// One viewer at this computer, from `welcome` until the line ends.
 actor HostSession {

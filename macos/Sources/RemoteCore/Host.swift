@@ -43,6 +43,7 @@ public struct OpenCode: Sendable, Equatable {
     public let expires: Date
     public let links: [PairLink]
     public var shown: String { PairingCode.shown(code) }
+    public init(code: String, expires: Date, links: [PairLink]) { (self.code, self.expires, self.links) = (code, expires, links) }
 }
 
 /// Lets paired devices see this computer. Off until its owner turns it on here.
@@ -51,6 +52,7 @@ public actor RemoteHost {
         public var isOn = false, port: Int?, problem: Problem?
         public var viewer: ConnectedViewer?, code: OpenCode?
         public var devices: [Device] = [], past: [PastConnection] = [], wakeTargets: [WakeTarget] = []
+        public init() {}
     }
     /// What the computer around it has to offer.
     public struct Parts: Sendable {
@@ -75,6 +77,8 @@ public actor RemoteHost {
     private var current: HostSession?, viewer: ConnectedViewer?, lastWake: ContinuousClock.Instant?
 
     public init(folder: AppFolder, name: String, parts: Parts, port: Int = Address.usualPort) throws { try self.init(folder: folder, name: name, parts: parts, port: port, timing: Timing(), onlyThisMac: false) { $0.isHome } }
+    /// To try things out: a free port that only this Mac itself can reach.
+    public init(onlyThisMac folder: AppFolder, name: String, parts: Parts) throws { try self.init(folder: folder, name: name, parts: parts, port: 0, timing: Timing(), onlyThisMac: true) { $0.isHome } }
     init(folder: AppFolder, name: String, parts: Parts, port: Int, timing: Timing, onlyThisMac: Bool, allows: @escaping @Sendable (Peer) -> Bool) throws {
         (updates, publish) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         store = JSONStore(folder: folder, name: "host.json")
@@ -82,7 +86,12 @@ public actor RemoteHost {
         if case .value(let k) = try store.load() { kept = k }
     }
 
-    public var status: Status { Status(isOn: kept.on, port: listening, problem: problem, viewer: viewer, code: code.flatMap { $0.expires > .now ? $0 : nil }, devices: kept.devices, past: kept.past, wakeTargets: kept.targets) }
+    public var status: Status {
+        var s = Status()
+        (s.isOn, s.port, s.problem, s.viewer, s.code) = (kept.on, listening, problem, viewer, code.flatMap { $0.expires > .now ? $0 : nil })
+        (s.devices, s.past, s.wakeTargets) = (kept.devices, kept.past, kept.targets)
+        return s
+    }
     private func tell() { publish.yield(status) }
     private func save() throws { do { try store.save(kept) } catch { throw Problem.notSaved }; tell() }
 
