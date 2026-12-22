@@ -90,6 +90,21 @@ test("pictures come as copies, input arrives in order, and what people read is s
   await until(() => all("state").at(-1)?.state.session?.status === "open", "the page hears it");
 });
 
+test("a connected device could click in this window: it finds no code there and gets no more rights", async (t) => {
+  const { ask, fake, open, bridge } = await bridged(t), device = () => fake.host.state().devices[0], set = (...rights) => ask("setRights", device().id, rights);
+  await ask("startPairing");
+  await open();
+  await until(() => fake.host.state().connected && !bridge.state().host.pairing, "the code that was shown is gone");
+  await assert.rejects(ask("startPairing"), { kind: "connected", message: "My laptop is connected and could use this window too. Disconnect it first, then show a code." });
+  await assert.rejects(set("see", "control", "clipboard"), { kind: "connected" });
+  assert.deepEqual(device().rights, ["see", "control"]);
+  await set("see");
+  assert.deepEqual(device().rights, ["see"], "less is always possible");
+  await ask("disconnect");
+  await until(() => !fake.host.state().connected, "it is gone");
+  await set("see", "control", "clipboard");
+  assert.ok((await ask("startPairing")).code);
+});
 test("the clipboard goes past the page, never through it", async (t) => {
   const { ask, fake, open, board, events, all } = await bridged(t);
   await ask("setRights", fake.host.state().devices[0].id, ["see", "control", "clipboard"]);
