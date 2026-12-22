@@ -59,8 +59,10 @@ data class SessionState(
     val input: Boolean = true,
     /** The computer does not let the app see its screen. */
     val screenForbidden: Boolean = false,
-    /** Something that happened, until [Session.noticed]. */
+    /** Something that went wrong, until [Session.noticed]. */
     val notice: String? = null,
+    /** Something that people should know and that is no trouble, until [Session.noticed]. */
+    val news: String? = null,
 ) {
     val mayControl get() = phase == Phase.Open && Right.Control in rights && input && !locked && !paused
     val mayUseClipboard get() = phase == Phase.Open && Right.Clipboard in rights
@@ -263,7 +265,7 @@ class Session(
         if (wait <= 0) ask() else askingForWhole = scope.launch { clock.sleep(wait); ask() }
     }
 
-    private fun notice(problem: Problem) = now.update { it.copy(notice = problem.words) }
+    private fun notice(problem: Problem) = now.update { it.copy(notice = problem.words, news = null) }
 
     // ---- What the person does
 
@@ -349,6 +351,7 @@ class Session(
         try {
             Frames.json(message)
             say(message)
+            tell("Your clipboard was sent to the computer.")
         } catch (p: Problem.TooLong) {
             notice(p)
         }
@@ -361,5 +364,7 @@ class Session(
         say(Say.getClipboard())
     }
 
-    fun noticed() = now.update { it.copy(notice = null) }
+    /** Shows [words] over the picture, instead of what stood there. */
+    fun tell(words: String) = now.update { it.copy(notice = null, news = words) }
+    fun noticed() = now.update { it.copy(notice = null, news = null) }
 }

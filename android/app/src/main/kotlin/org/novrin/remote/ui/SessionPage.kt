@@ -82,20 +82,23 @@ fun SessionPage(id: String, computer: Computer?, wake: Waked?, remote: RemoteAct
         if (picture != null) Shown(picture, session!!)
         KeepOn(state?.phase == Phase.Open)
         val words = (state?.phase as? Phase.Ended)?.words
+        val name = computer?.name ?: state?.hostName ?: "your computer"
         val system = computer?.system ?: HostSystem.Unknown
         // A phone lying across has no room for more than the keys above its keyboard
         val isTight = soft && LocalConfiguration.current.screenHeightDp < 480
         Box(Modifier.focusRequester(focus).typesOn(typing, soft).focusTarget()) { SessionScreen(
-            state, remember(picture) { picture?.bitmap?.asImageBitmap() }, actions, computer?.name ?: state?.hostName ?: "your computer",
+            state, remember(picture) { picture?.bitmap?.asImageBitmap() }, actions, name,
             forgotUs = computer?.forgotUs == true || words == Problem.Unauthorized.words, touchpad = touchpad,
             wake = { if (computer != null) WakePart(computer, wake, remote) },
             bottomBar = {
                 if (isTight) KeyRow(typing.keys, system, mayControl, Modifier.padding(horizontal = 12.dp))
                 else SessionBar(state, touchpad, { touchpad = it }) {
+                    if (state != null) MorePart(state, name, session!!)
                     if (state != null && Right.Control in state.rights) TypingPart(typing, system, mayControl, soft) { soft = it }
                 }
             },
         ) }
+        if (session != null) ClipboardPart(session!!, holder, name)
     }
 }
 

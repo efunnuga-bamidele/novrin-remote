@@ -98,7 +98,7 @@ fun SessionScreen(
                         Chip("Back to my computers", actions.close)
                     }
                 }
-                state?.notice?.let { Notice(it, actions.noticed, Modifier.align(Alignment.BottomCenter)) }
+                (state?.notice ?: state?.news)?.let { Notice(it, state?.notice != null, actions.noticed, Modifier.align(Alignment.BottomCenter)) }
                 if (phase !is Phase.Ended) Pill(barIsOpen.takeIf { lives }, { barIsOpen = !barIsOpen }, actions.close, Modifier.align(Alignment.TopCenter))
             }
             if (lives && barIsOpen) bottomBar()
@@ -170,9 +170,12 @@ private fun Words(title: String, text: String? = null, more: @Composable ColumnS
     }
 
 @Composable
-private fun Notice(words: String, read: () -> Unit, modifier: Modifier) =
+private fun Notice(words: String, isTrouble: Boolean, read: () -> Unit, modifier: Modifier) =
     GlassCard(modifier.padding(12.dp).widthIn(max = 460.dp), contentPadding = PaddingValues(14.dp), fill = NovrinBrushes.Sheet, border = NovrinColors.SheetBorder) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { Trouble(words); Chip("OK", read) }
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (isTrouble) Trouble(words) else Text(words, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = NovrinType.BodyStrong)
+            Chip("OK", read)
+        }
     }
 
 /** Always there while something goes on. [barIsOpen] is null while there is no bar to fold. */
