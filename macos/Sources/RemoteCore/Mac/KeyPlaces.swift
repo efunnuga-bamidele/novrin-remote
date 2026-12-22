@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import CoreGraphics
 
 /// W3C `KeyboardEvent.code` names and the places of the same keys on a Mac.
@@ -16,6 +17,11 @@ enum KeyPlaces {
         for (i, v) in ([122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90] as [UInt16]).enumerated() { k["F\(i + 1)"] = v }
         return k
     }()
+    /// The key at the upper left and the one beside the left Shift. European (ISO) Mac keyboards number them the other way round.
+    static func turned(_ code: UInt16, isISO: Bool) -> UInt16 {
+        switch code { case 10 where isISO: 50; case 50 where isISO: 10; default: code }
+    }
+    static func code(_ name: String, isISO: Bool) -> UInt16? { all[name].map { turned($0, isISO: isISO) } }
     /// The general bit, and the one that says which of the two it is.
     static let modifiers: [UInt16: CGEventFlags] = [
         56: [.maskShift, .init(rawValue: 0x2)], 60: [.maskShift, .init(rawValue: 0x4)], 59: [.maskControl, .init(rawValue: 0x1)], 62: [.maskControl, .init(rawValue: 0x2000)],
@@ -36,7 +42,9 @@ enum KeyPlaces {
 public enum KeyNames {
     /// Where two names share a place, the one that a Mac keyboard has there. Fn stays here: it already turns other keys into what they send.
     private static let names = Dictionary(uniqueKeysWithValues: KeyPlaces.all.filter { !["Help", "PrintScreen", "ScrollLock", "Pause", "Fn"].contains($0.key) }.map { ($1, $0) })
-    public static func name(_ code: UInt16) -> String? { names[code] }
+    public static func name(_ code: UInt16, isISO: Bool = false) -> String? { names[KeyPlaces.turned(code, isISO: isISO)] }
+    /// By the type that every key event carries.
+    public static func isISO(keyboardType: Int64) -> Bool { Int(KBGetLayoutType(Int16(truncatingIfNeeded: keyboardType))) == kKeyboardISO }
     /// Whether this modifier went down, by the flags of its event. Nil when the key is none.
     public static func isDown(_ code: UInt16, flags: UInt) -> Bool? {
         guard let m = KeyPlaces.modifiers[code]?.rawValue else { return nil }

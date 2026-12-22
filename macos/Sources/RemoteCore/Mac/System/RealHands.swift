@@ -14,6 +14,8 @@ struct RealHands: HandSystem {
     }()
 
     var mayControl: Bool { AXIsProcessTrusted() }
+    /// The type that the events made here carry: macOS reads their key codes by it.
+    var isISO: Bool { source.withLockUnchecked { $0.map { KeyNames.isISO(keyboardType: Int64($0.keyboardType)) } ?? false } }
     func displays() -> [Display] { RealScreens.all() }
     func post(_ events: [HandEvent]) { source.withLockUnchecked { s in for e in events { e.event(s)?.post(tap: .cghidEventTap) } } }
 

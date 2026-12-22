@@ -4,6 +4,8 @@ import os
 /// What `MacInput` needs from macOS. Decides nothing.
 protocol HandSystem: Sendable {
     var mayControl: Bool { get }
+    /// Whether the keyboard of this Mac is a European one.
+    var isISO: Bool { get }
     func displays() -> [Display]
     func post(_ events: [HandEvent])
     /// Hears every event of mouse and keyboard with its mark. False when the system does not allow it.
@@ -26,7 +28,7 @@ public final class MacInput: InputSink {
     public var noticesLocalInput: Bool { state.withLock { $0.listening } }
     public var sinceLocalInput: Double { state.withLock { $0.local }.map { seconds(since: $0) } ?? .infinity }
 
-    public func begin() { state.withLock { s in s.running = true; s.looked = nil; _ = allowed(&s) } }
+    public func begin() { state.withLock { s in s.running = true; s.looked = nil; s.plan.isISO = system.isISO; _ = allowed(&s) } }
     public func end() {
         state.withLock { s in
             system.post(s.plan.release())

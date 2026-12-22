@@ -103,11 +103,12 @@ final class PictureView: NSView {
     /// Whether the key went to the other computer.
     func take(_ e: NSEvent) -> Bool {
         guard model.isLive, e.window === window else { return false }
+        let isISO = e.cgEvent.map { KeyNames.isISO(keyboardType: $0.getIntegerValueField(.keyboardEventKeyboardType)) } ?? false
         switch e.type {
         case .flagsChanged:
             if e.modifierFlags.isSuperset(of: [.control, .option, .command]) { model.leave(); return true }
-            if e.keyCode == 57 { model.press(SpecialKey("", "CapsLock")) } else if let name = KeyNames.name(e.keyCode), let down = KeyNames.isDown(e.keyCode, flags: e.modifierFlags.rawValue) { model.act(.key(name, down: down)) }
-        case .keyDown, .keyUp: if let name = KeyNames.name(e.keyCode) { model.act(.key(name, down: e.type == .keyDown)) }
+            if e.keyCode == 57 { model.press(SpecialKey("", "CapsLock")) } else if let name = KeyNames.name(e.keyCode, isISO: isISO), let down = KeyNames.isDown(e.keyCode, flags: e.modifierFlags.rawValue) { model.act(.key(name, down: down)) }
+        case .keyDown, .keyUp: if let name = KeyNames.name(e.keyCode, isISO: isISO) { model.act(.key(name, down: e.type == .keyDown)) }
         default: return false
         }
         return true

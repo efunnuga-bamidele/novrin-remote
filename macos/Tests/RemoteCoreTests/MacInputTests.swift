@@ -7,10 +7,11 @@ import os
 import Testing
 
 final class FakeHands: HandSystem {
-    struct S { var may = true, canLock = true, events: [HandEvent] = [], log: [String] = [], heard: (@Sendable (Int64) -> Void)? }
+    struct S { var may = true, isISO = false, canLock = true, events: [HandEvent] = [], log: [String] = [], heard: (@Sendable (Int64) -> Void)? }
     let s = OSAllocatedUnfairLock(initialState: S())
     static let left = Display(id: 2, bounds: CGRect(x: -1000, y: -100, width: 1000, height: 500), scale: 1, main: false)
     var mayControl: Bool { s.withLock { $0.may } }
+    var isISO: Bool { s.withLock { $0.isISO } }
     var log: [String] { s.withLock { $0.log } }
     func displays() -> [Display] { [Display(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 500), scale: 2, main: true), Self.left] }
     func post(_ e: [HandEvent]) { s.withLock { $0.events += e } }
@@ -29,6 +30,29 @@ struct MacInputTests {
         for (n, c) in [("KeyA", kVK_ANSI_A), ("KeyQ", kVK_ANSI_Q), ("KeyZ", kVK_ANSI_Z), ("KeyM", kVK_ANSI_M), ("Digit0", kVK_ANSI_0), ("Digit5", kVK_ANSI_5), ("Digit6", kVK_ANSI_6), ("Digit9", kVK_ANSI_9), ("Minus", kVK_ANSI_Minus), ("Backquote", kVK_ANSI_Grave), ("Enter", kVK_Return), ("Backspace", kVK_Delete), ("Delete", kVK_ForwardDelete), ("ArrowUp", kVK_UpArrow), ("PageDown", kVK_PageDown), ("F1", kVK_F1), ("F4", kVK_F4), ("F12", kVK_F12), ("F20", kVK_F20), ("Numpad7", kVK_ANSI_Keypad7), ("Numpad8", kVK_ANSI_Keypad8), ("NumpadEnter", kVK_ANSI_KeypadEnter), ("MetaRight", kVK_RightCommand), ("AltLeft", kVK_Option), ("ControlRight", kVK_RightControl), ("IntlBackslash", kVK_ISO_Section)] { #expect(KeyPlaces.all[n] == UInt16(c), "\(n)") }
         let twice = Dictionary(grouping: KeyPlaces.all.keys, by: { KeyPlaces.all[$0]! }).values.filter { $0.count > 1 }
         #expect(Set(twice.map { Set($0) }) == [["Insert", "Help"], ["PrintScreen", "F13"], ["ScrollLock", "F14"], ["Pause", "F15"]])
+    }
+    @Test func europeanKeyboardsHaveTwoKeysTheOtherWayRound() {
+        #expect([40, 41, 42].map { KeyNames.isISO(keyboardType: $0) } == [false, true, false])
+        #expect(KeyNames.name(50, isISO: false) == "Backquote" && KeyNames.name(10, isISO: false) == "IntlBackslash")
+        #expect(KeyNames.name(10, isISO: true) == "Backquote" && KeyNames.name(50, isISO: true) == "IntlBackslash")
+        #expect(KeyPlaces.code("Backquote", isISO: false) == 50 && KeyPlaces.code("Backquote", isISO: true) == 10 && KeyPlaces.code("IntlBackslash", isISO: true) == 50)
+        // Every other key stays, and between two keyboards of one kind each code arrives as it was
+        for isISO in [false, true] { for c in Set(KeyPlaces.all.values) where c != 63 { #expect(KeyNames.name(c, isISO: isISO).flatMap { KeyPlaces.code($0, isISO: isISO) } == c) } }
+        #expect(KeyNames.name(0, isISO: true) == "KeyA" && KeyPlaces.code("Nonsense", isISO: true) == nil)
+    }
+    @Test func theHostUsesItsOwnKeyboardForAWholeSession() {
+        let f = FakeHands(), m = MacInput(f)
+        f.s.withLock { $0.isISO = true }
+        m.begin()
+        m.send(.key("Backquote", down: true), screen: "1")
+        f.s.withLock { $0.isISO = false }
+        m.send(.key("Backquote", down: false), screen: "1")
+        #expect(f.took() == [.key(10, down: true, again: false, []), .key(10, down: false, again: false, [])])
+        m.end()
+        m.begin()
+        m.send(.key("Backquote", down: true), screen: "1")
+        #expect(f.took() == [.key(50, down: true, again: false, [])])
+        m.end()
     }
     @Test func modifiersRepeatAndRelease() {
         let cmd = KeyPlaces.modifiers[55]!, shift = KeyPlaces.modifiers[56]!

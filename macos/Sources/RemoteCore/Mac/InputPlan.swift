@@ -46,6 +46,8 @@ enum HandEvent: Sendable, Equatable {
 
 /// Turns what a viewer does into events, and knows what is down.
 struct InputPlan {
+    /// The keyboard of this Mac is a European one. Stays the same for a session, so that every key comes up where it went down.
+    var isISO = false
     private var keys: [UInt16] = [], buttons: [(button: MouseButton, clicks: Int)] = [], caps = false
     private var at: CGPoint?, rest = CGVector.zero
 
@@ -72,7 +74,7 @@ struct InputPlan {
             let x = take(dx, &rest.dx), y = take(dy, &rest.dy)
             return x == 0 && y == 0 ? [] : [.scroll(x: x, y: y, flags)]
         case .key(let name, let down):
-            guard let code = KeyPlaces.all[name] else { return [] }
+            guard let code = KeyPlaces.code(name, isISO: isISO) else { return [] }
             return key(code, down)
         case .text(let s): return Self.typing(s)
         case .lock, .sleep: return release()
