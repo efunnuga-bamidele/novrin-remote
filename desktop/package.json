@@ -1,0 +1,23 @@
+{
+  "name": "novrin-remote-desktop",
+  "productName": "Novrin Remote",
+  "version": "0.1.0",
+  "description": "See, control and wake your own computers from your other devices",
+  "author": "BJTM Technologies",
+  "license": "MIT",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "try:engine": "electron scripts/try-engine.js"
+  },
+  "devDependencies": {
+    "electron": "^39.8.10",
+    "electron-builder": "^26.18.0"
+  },
+  "allowScripts": {
+    "electron@39.8.10": true,
+    "electron-winstaller": false
+  }
+}
