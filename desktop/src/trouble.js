@@ -20,6 +20,16 @@ const WORDS = {
   busy: "Another device is connected to this computer.",
   no_screen_permission: "The other computer is not allowed to show its screen yet. Answer the question on its screen.",
   no_input_permission: "This computer is not allowed to move the mouse and type for your devices yet.",
+  refused: "This computer is on, but does not let this device in. Look there whether “Let my devices see this computer” is on.",
+  no_way: "This device finds no way to that computer. Is it in the home network, or is the VPN on?",
+  gone: "The connection broke and did not come back within a minute.",
+  no_token: "This device has no key for that computer any more. Pair again.",
+  waker: "This one only wakes other computers. It has no screen to show.",
+  no_card: "This computer never told its network card address, so nobody can wake it. Connect to it once while it is on.",
+  no_sender: "Nobody could send the wake signal: this device is in no home network, and none of your other computers there could be reached.",
+  too_long: "This text is too long for the clipboard of the other computer.",
+  forgotten: "This computer is not in the list any more.",
+  stopped: "Stopped.",
   internal: "Something went wrong.",
 };
 class Trouble extends Error {
