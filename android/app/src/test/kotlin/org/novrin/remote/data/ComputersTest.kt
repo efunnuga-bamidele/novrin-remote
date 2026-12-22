@@ -87,6 +87,41 @@ class ComputersTest {
         assertTrue("$id.token" in files())
     }
 
+    @Test fun `a look says nothing to the computer and tells what answers`(): Unit = test {
+        val all = computers()
+        val c = paired(all)
+        assertEquals(null, all.look(id))
+        assertEquals(null, host.next().readAny(), "not one message")
+        host.close()
+        assertEquals(Problem.NotReached, all.look(id))
+        FakeHost(port = host.address.port).use { assertEquals(Problem.OtherCertificate, all.look(id)) }
+        assertEquals(listOf(c), all.list.value)
+        assertTrue("$id.token" in files())
+    }
+
+    @Test fun `a new address keeps the certificate, the token and the name, and refuses another computer`(): Unit = test {
+        val certificate = FakeHost.certificate()
+        val before = FakeHost(certificate)
+        val all = computers()
+        val pairing = async { all.pair(before.address, code, "Phone", before.fingerprint) }
+        before.next().pair(code)
+        val c = pairing.await()
+        all.rename(c.id, "Study")
+        before.close()
+        all.changeAddress(c.id, host.address)
+        assertEquals(Problem.OtherCertificate, problem { all.open(c.id, 1).line.close() })
+        FakeHost(certificate).use { moved ->
+            all.changeAddress(c.id, moved.address)
+            val later = computers()
+            assertEquals(listOf(c.copy(ownName = "Study", address = moved.address)), later.list.value)
+            val opening = async { later.open(c.id, 1) }
+            assertEquals(FakeHost.TOKEN, moved.next().welcome().getValue("token").jsonPrimitive.content)
+            opening.await().line.close()
+        }
+        File(folder, "computers.json").delete(); File(folder, "computers.json/in the way").mkdirs()
+        assertEquals(Problem.NotSaved, problem { all.changeAddress(c.id, host.address) })
+    }
+
     @Test fun `a computer that forgot this device stays in the list until it is paired again`(): Unit = test {
         val all = computers()
         paired(all)

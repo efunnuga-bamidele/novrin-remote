@@ -18,10 +18,15 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.core.app.ActivityOptionsCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import com.journeyapps.barcodescanner.CaptureActivity
 import com.journeyapps.barcodescanner.ScanContract
+import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Rule
@@ -68,7 +73,10 @@ class RemoteScreensTest {
         { did("closed"); state = state.copy(links = state.links - it) }, { if (state.pairing?.isGoing == false) state = state.copy(pairing = null) }, { state = state.copy(paired = null) }, {},
         { id, name -> did("rename ${id[0]} $name") }, { did("forget ${it[0]}"); state = state.copy(state.computers!!.filter { c -> c.id != it }) },
         { h, c -> did("${h[0]} remembers ${c[0]}"); WakeStep("Attic can wake Desk now.", Outcome.Done) }, { did("wake ${it[0]}") }, { did("stop ${it[0]}") }, { did("close ${it[0]}") },
+        { id, typed -> did("address ${id[0]} $typed") }, { watching++; try { awaitCancellation() } finally { watching-- } },
     )
+    private var watching = 0
+    private val window = object : LifecycleOwner { override val lifecycle = LifecycleRegistry(this) }
 
     /** Stands in for Android: the question about the camera, and the scanner. */
     private var givesCamera = false
@@ -100,8 +108,9 @@ class RemoteScreensTest {
 
     private fun show(first: RemoteState = RemoteState(emptyList()), start: Nav = Nav()) {
         state = first
+        window.lifecycle.currentState = Lifecycle.State.RESUMED
         restoring.setContent {
-            CompositionLocalProvider(LocalActivityResultRegistryOwner provides android) { NovrinTheme(motion = false) { RemoteScreens(state, actions, About("My phone", "1.2.3"), start) } }
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides android, LocalLifecycleOwner provides window) { NovrinTheme(motion = false) { RemoteScreens(state, actions, About("My phone", "1.2.3"), start) } }
         }
         rule.waitForIdle()
     }
@@ -252,6 +261,48 @@ class RemoteScreensTest {
         button("Connect to Desk").assertExists()
     }
 
+    @Test fun `each card says its state in words, and what it means`(): Unit {
+        val seen = mapOf(desk.id to Reach(desk.address), attic.id to Reach(attic.address, Problem.NotReached))
+        fun says(name: String, words: String) = rule.onNode(hasText(name) and hasText(words)).assertExists()
+        show(full)
+        says("Desk", "Looking"); says("Attic", "Looking")
+        assertFalse("one that forgot this phone is not looked at", rule.onAllNodes(hasText(old.name) and hasText("Looking")).fetchSemanticsNodes().isNotEmpty())
+        state = full.copy(reach = seen); rule.waitForIdle()
+        says("Desk", "Ready"); says("Attic", "Not reached"); assertTrue(sees(Problem.NotReached.words))
+        state = full.copy(reach = seen + (desk.id to Reach(desk.address, Problem.NotReached))); rule.waitForIdle()
+        says("Desk", "Asleep or off"); assertTrue(sees("If it is on, look whether"))
+        state = full.copy(reach = seen + (desk.id to Reach(desk.address, Problem.OtherCertificate))); rule.waitForIdle()
+        says("Desk", "Not reached"); assertTrue(sees(Problem.OtherCertificate.words))
+        state = full.copy(listOf(desk.copy(mac = emptyList())), reach = mapOf(desk.id to Reach(desk.address, Problem.NotReached))); rule.waitForIdle()
+        says("Desk", "Not reached")
+        state = full.copy(listOf(desk.copy(address = attic.address)), reach = seen); rule.waitForIdle()
+        says("Desk", "Looking")
+    }
+
+    @Test fun `the computers are watched only while the list is on the screen`(): Unit {
+        show(full)
+        assertEquals(1, watching)
+        click("Settings"); assertEquals(0, watching)
+        click("Back"); assertEquals(1, watching)
+        rule.runOnIdle { window.lifecycle.currentState = Lifecycle.State.CREATED }; rule.waitForIdle()
+        assertEquals("in the background", 0, watching)
+        rule.runOnIdle { window.lifecycle.currentState = Lifecycle.State.RESUMED }; rule.waitForIdle()
+        assertEquals(1, watching)
+        clickInPage("Connect to Desk"); assertEquals("during a session", 0, watching)
+    }
+
+    @Test fun `a new address is asked for, and a bad one is told in the question`(): Unit {
+        show(full)
+        clickInPage("Change the address of Desk")
+        assertTrue(sees("Only for the same computer"))
+        field("Address").assertTextContains("192.168.1.11")
+        type("Address", "nowhere at all"); problem = Problem.NotAnAddress; answer("Change")
+        assertTrue(sees(Problem.NotAnAddress.words))
+        type("Address", "10.0.0.7"); problem = null; answer("Change")
+        assertFalse(sees("Only for the same computer"))
+        assertEquals(listOf("address 1 nowhere at all", "address 1 10.0.0.7"), done)
+    }
+
     @Test fun `rename, forget and remember ask first and say what went wrong`(): Unit {
         show(full)
         clickInPage("Rename Desk"); type("Name", "Study"); problem = Problem.NotSaved; answer("Rename")
@@ -281,6 +332,13 @@ class RemoteScreensTest {
         state = full.copy(paired = desk, wakes = mapOf(desk.id to Waked(WakeState(steps)))); draw("$size-list")
         button("Forget ${old.name}").performScrollTo(); draw("$size-list-end")
         state = full.copy(wakes = mapOf(desk.id to Waked(WakeState(steps.take(2), WakeState.End.Failed("Desk did not answer. The signal was sent, but nobody can see whether it arrived."))))); draw("$size-list-failed")
+        val reach = mapOf(desk.id to Reach(desk.address), attic.id to Reach(attic.address, Problem.NotReached))
+        state = full.copy(reach = reach); button("Connect to Desk").performScrollTo(); draw("$size-state-ready")
+        button("Forget Attic").performScrollTo(); draw("$size-state-not-reached")
+        state = full.copy(reach = reach + (desk.id to Reach(desk.address, Problem.NotReached))); button("Connect to Desk").performScrollTo(); draw("$size-state-asleep")
+        clickInPage("Change the address of Desk"); draw("$size-q-address")
+        type("Address", "nowhere at all"); problem = Problem.NotAnAddress; answer("Change"); button("Cancel").performScrollTo(); draw("$size-q-address-bad")
+        problem = null; click("Cancel")
         state = full
         clickInPage("Rename Desk"); draw("$size-q-rename"); click("Cancel")
         clickInPage("Forget Desk"); draw("$size-q-forget"); click("Cancel")

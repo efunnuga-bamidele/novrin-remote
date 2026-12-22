@@ -77,7 +77,10 @@ class SessionPageTest {
         runBlocking(Dispatchers.Default) { pair((RuntimeEnvironment.getApplication() as SoftApp).computers, host) }
         screen = ActivityScenario.launch(MainActivity::class.java)
         rule.waitUntil(5_000) { sees("Connect") }
+        looksAt(host)
     }
+    /** The list knocks at each computer once, and again only after ten seconds or with another list or window. It must not say a word. */
+    private fun looksAt(host: FakeHost): Unit = soon { host.next() }.let { assertNull("only a look", soon { it.readAny() }) }
     @After fun close() { screen.close(); host.close() }
 
     private fun sees(text: String) = rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
@@ -209,7 +212,7 @@ class SessionPageTest {
         viewer.awaits("pause")
         screen.moveToState(Lifecycle.State.RESUMED)
         viewer.awaits("view")
-        assertEquals("one to pair, one session", 2, host.knocks.get())
+        assertEquals("one to pair, one look, one session", 3, host.knocks.get())
     }
 
     @Test fun `a session made while the app is stopped is paused`(): Unit {
@@ -233,7 +236,7 @@ class SessionPageTest {
         assertSame(before, session())
         assertEquals(Phase.Open, before!!.state.value.phase)
         assertTrue(sees("Waiting for the picture"))
-        assertEquals("one to pair, one session", 2, host.knocks.get())
+        assertEquals("one to pair, one look, one session", 3, host.knocks.get())
         viewer.sendsPicture()
         rule.onNodeWithContentDescription("The screen of Desk").assertExists()
     }
@@ -264,7 +267,7 @@ class SessionPageTest {
         phase { it == Phase.Busy }
         rule.waitForIdle()
         assertTrue(sees("Desk is busy"))
-        assertEquals(2, host.knocks.get())
+        assertEquals("one to pair, one look, one session", 3, host.knocks.get())
         click("Take over")
         phase { it != Phase.Busy }
     }
@@ -420,6 +423,7 @@ class SessionPageTest {
         val attic = FakeHost()
         val app = RuntimeEnvironment.getApplication() as SoftApp
         runBlocking(Dispatchers.Default) { pair(app.computers, attic, "Attic") }
+        looksAt(host); looksAt(attic)
         val viewer = connected()
         val first = session()!!
         lateinit var holder: SessionHolder
@@ -432,8 +436,8 @@ class SessionPageTest {
         soon { attic.next().welcome() }
         phase { it == Phase.Open }
         assertEquals(Phase.Ended(null), first.state.value.phase)
-        assertEquals("one to pair, one session", 2, host.knocks.get())
-        assertEquals("one to pair, one session", 2, attic.knocks.get())
+        assertEquals("one to pair, two looks, one session", 4, host.knocks.get())
+        assertEquals("one to pair, one look, one session", 3, attic.knocks.get())
         screen.onActivity { holder.leave() }
         attic.close()
     }
@@ -465,5 +469,5 @@ class SessionPageTest {
     }
     @Test fun `pictures of the menu upright`(): Unit = draw("upright")
     @Test @Config(qualifiers = "w1280dp-h800dp-xhdpi") fun `pictures of the menu on a tablet`(): Unit = draw("tablet")
-    @Test fun `pictures of the menu with large letters`(): Unit { RuntimeEnvironment.setFontScale(2f); screen.recreate(); draw("large") }
+    @Test fun `pictures of the menu with large letters`(): Unit { RuntimeEnvironment.setFontScale(2f); screen.recreate(); looksAt(host); draw("large") }
 }

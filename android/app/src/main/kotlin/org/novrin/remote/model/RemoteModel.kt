@@ -4,11 +4,15 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -18,6 +22,7 @@ import org.novrin.remote.core.PairLink
 import org.novrin.remote.core.PairingCode
 import org.novrin.remote.core.Problem
 import org.novrin.remote.data.Computer
+import org.novrin.remote.net.Clock
 
 /** Somebody opened or scanned something. [link] is null when it is no whole pairing link. */
 class Asked(val link: PairLink?)
@@ -27,6 +32,9 @@ data class Pairing(val label: String, val fromLink: Boolean, val problem: String
 
 /** One try to wake a computer, as far as it has come. */
 data class Waked(val state: WakeState = WakeState(emptyList()), val stopped: Boolean = false) { val isGoing get() = state.end == null && !stopped }
+
+/** What the last look at [address] found: the computer itself, or the [problem]. */
+data class Reach(val address: HostAddress, val problem: Problem? = null)
 
 data class RemoteState(
     /** Null until they are read. */
@@ -38,10 +46,14 @@ data class RemoteState(
     /** Just paired, until people have read it. */
     val paired: Computer? = null,
     val wakes: Map<String, Waked> = emptyMap(),
+    /** Only of the computers that were looked at since the list came on the screen. */
+    val reach: Map<String, Reach> = emptyMap(),
 )
 
 /** What the screens show and ask for. It works in [scope], the app's own, so that pairing and waking go on without a screen. */
-class RemoteModel(private val scope: CoroutineScope, private val deviceName: () -> String, parts: suspend () -> Parts) {
+class RemoteModel(private val scope: CoroutineScope, private val deviceName: () -> String, private val clock: Clock = Clock.System, parts: suspend () -> Parts) {
+    companion object { const val LOOK_MS = 10_000L }
+
     private val parts = scope.async { parts() }
     private val now = MutableStateFlow(RemoteState())
     val state: StateFlow<RemoteState> = now.asStateFlow()
@@ -73,7 +85,7 @@ class RemoteModel(private val scope: CoroutineScope, private val deviceName: () 
         val at = HostAddress.typed(address)
         val right = PairingCode.normalise(code)
         when {
-            at == null -> begin(Pairing(address.trim(), false, "This is not an address. Type it as the computer shows it, for example 192.168.1.10."))
+            at == null -> begin(Pairing(address.trim(), false, Problem.NotAnAddress.words))
             right == null -> begin(Pairing(at.label, false, Problem.WrongCode.words))
             else -> pair(at, right, null, null)
         }
@@ -101,6 +113,30 @@ class RemoteModel(private val scope: CoroutineScope, private val deviceName: () 
     }
 
     suspend fun rename(id: String, name: String) = parts.await().computers.rename(id, name)
+
+    /** For the same computer; [typed] follows the rules of pairing. */
+    suspend fun changeAddress(id: String, typed: String) = parts.await().computers.changeAddress(id, HostAddress.typed(typed) ?: throw Problem.NotAnAddress)
+
+    /**
+     * Looks every [LOOK_MS] whether the computers answer, until it is cancelled: only for as long as the list is on the
+     * screen. A new computer or address is looked at at once; one that forgot this device is not looked at.
+     */
+    suspend fun watch() {
+        // What was seen before people looked away says nothing about now
+        now.update { it.copy(reach = emptyMap()) }
+        val all = parts.await().computers
+        all.list.map { list -> list.filter { !it.forgotUs }.map { it.id to it.address } }.distinctUntilChanged().collectLatest { places ->
+            while (places.isNotEmpty()) {
+                coroutineScope {
+                    for ((id, address) in places) launch {
+                        val found = Reach(address, all.look(id))
+                        now.update { if (isActive) it.copy(reach = it.reach + (id to found)) else it }
+                    }
+                }
+                clock.sleep(LOOK_MS)
+            }
+        }
+    }
 
     suspend fun forget(id: String) {
         closeWake(id)

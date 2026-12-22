@@ -73,6 +73,12 @@ class Computers(folder: File, private val dial: Dial = Dial(), keys: (alias: Str
         return opened
     }
 
+    /** Why the computer does not answer with its own certificate now; null when it does. Nothing is said to it, so no session begins and its sign stays away. */
+    suspend fun look(id: String): Problem? = try {
+        dial.line((list.value.find { it.id == id } ?: throw Problem.NotReached).address, id).close()
+        null
+    } catch (p: Problem) { p }
+
     /** Does nothing when [token] is no longer the one in use. */
     private suspend fun forgotUs(id: String, token: String? = null): Unit = stored {
         if (token == null || token(id) == token) {
@@ -87,6 +93,11 @@ class Computers(folder: File, private val dial: Dial = Dial(), keys: (alias: Str
     /** Nothing in [name]: the computer's own name again. */
     suspend fun rename(id: String, name: String) {
         if (!stored { change(id) { it.copy(ownName = oneLine(name)) } }) throw Problem.NotSaved
+    }
+
+    /** The same computer under a new address: whatever else answers there is refused, because [id] is the certificate. */
+    suspend fun changeAddress(id: String, address: HostAddress) {
+        if (!stored { change(id) { it.copy(address = address) } }) throw Problem.NotSaved
     }
 
     /** The token goes first, whatever happens to the rest. Close a line to this computer before. */

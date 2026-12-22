@@ -1,7 +1,7 @@
 # Novrin Remote for Android
 
-**Not finished.** The app pairs with computers and wakers (address and code, link, or QR code), lists, renames, forgets
-and wakes them. It shows the screen of a computer and controls it: fingers (directly or as a touchpad), a mouse, a
+**Not finished.** The app pairs with computers and wakers (address and code, link, or QR code), lists them with their state,
+renames, forgets and wakes them, and changes their address. It shows the screen of a computer and controls it: fingers (directly or as a touchpad), a mouse, a
 hardware touchpad, a real keyboard, the on-screen keyboard, and a row of special keys. "More" has the choice of the
 screen, the clipboard in both directions, Lock and Sleep. What the app will do is in `../docs/design.md`.
 
@@ -14,6 +14,8 @@ system stay hidden under a menu or a question, and very long texts in the clipbo
   without being asked waits in `SessionHolder` for a yes; the question shows only its length. It is never logged or saved.
 - `core` has no Android in it: messages, codes, addresses. `net`: the line. `data`: what is kept. `model`: waking, the
   session, and `RemoteModel`, which holds what the screens show and works on without them.
+- The state of a computer ("Ready", "Asleep or off", "Not reached") comes from `RemoteModel.watch`: every 10 seconds, only
+  while the list is on the screen, a connection that checks the certificate and closes without a word.
 - A link never pairs by itself: `RemoteModel.ask` only remembers it, and `LinkQuestion` asks.
 - The tests draw every page and question into `app/build/outputs/roborazzi` (phone, large letters, tablet).
 
