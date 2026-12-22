@@ -102,7 +102,7 @@ class Computers(folder: File, private val dial: Dial = Dial(), keys: (alias: Str
 
     /** The token goes first, whatever happens to the rest. Close a line to this computer before. */
     suspend fun forget(id: String) {
-        if (!stored { val gone = removeToken(id); save(computers.filter { it.id != id }) && gone }) throw Problem.NotSaved
+        if (!stored { remove(id) }) throw Problem.NotSaved
     }
 
     private fun ComputerStore.change(id: String, how: (Computer) -> Computer): Boolean {

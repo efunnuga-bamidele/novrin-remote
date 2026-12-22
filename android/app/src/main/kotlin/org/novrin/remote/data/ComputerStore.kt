@@ -27,9 +27,14 @@ data class Computer(
     val name get() = ownName ?: hostName ?: address.label
 }
 
-/** In [folder]: `computers.json`, and for each computer `<id>.token`, sealed with a key of its own. [Computers] holds the lock around the calls. */
+/**
+ * In [folder]: `computers.json`, and for each computer `<id>.token`, sealed with a key of its own. [Computers] holds the lock around the calls.
+ * A damaged list is kept as `computers.damaged.json`, and as long as it is there, so are all tokens: without them it is
+ * worth nothing. Both go once a computer is paired or forgotten, because people have dealt with it then.
+ */
 internal class ComputerStore(private val folder: File, private val keys: (alias: String) -> KeySource) {
     private val list = File(folder, "computers.json")
+    private val damaged = File(folder, "computers.damaged.json")
     private fun tokenFile(id: String) = File(folder, "$id.token")
     private fun sealed(id: String) = SealedFile(tokenFile(id), keys("novrin-remote-$id"), 1)
 
@@ -42,30 +47,43 @@ internal class ComputerStore(private val folder: File, private val keys: (alias:
 
     init {
         try {
-            if (list.exists()) computers = parse(list.readText())
+            if (list.exists()) read()
         } catch (_: Problem) {
-            maySave = list.renameTo(File(folder, "computers.damaged.json"))
+            maySave = list.renameTo(damaged)
             trouble = "The list of computers was damaged. Pair again."
         } catch (_: IOException) {
             maySave = false
             trouble = "The list of computers could not be read."
         }
-        // What a crash in the middle of pairing or forgetting left behind.
-        if (maySave) for (name in folder.list().orEmpty()) {
+        if (maySave && !damaged.exists()) sweep()
+    }
+
+    /** Tokens of no computer: what a crash in the middle of pairing or forgetting left behind, or a damaged list. */
+    private fun sweep() {
+        for (name in folder.list().orEmpty()) {
             val id = name.removeSuffix(".token")
             if (id != name && computers.none { it.id == id }) sealed(id).remove()
         }
     }
 
-    private fun parse(text: String): List<Computer> {
-        val o = parseObject(text)
-        if (o["computers"] !is JsonArray) throw Problem.BadAnswer
-        return o.each("computers") { c ->
+    private fun read() {
+        val o = parseObject(list.readText())
+        val entries = o["computers"] as? JsonArray ?: throw Problem.BadAnswer
+        val found = parse(o)
+        computers = found.distinctBy { it.id }
+        if (found.size == entries.size) return
+        trouble = "A part of the list of computers was damaged. Pair again with a computer that is missing."
+        // The next save loses what could not be read, so not without a copy. Saved at once, it is told only once.
+        try { writeAtomically(damaged, list.readBytes()) } catch (_: IOException) { maySave = false }
+        save(computers)
+    }
+
+    private fun parse(o: JsonObject): List<Computer> =
+        o.each("computers") { c ->
             val address = HostAddress.of(c.text("host") ?: return@each null, c.whole("port")?.toInt() ?: return@each null) ?: return@each null
             val id = c.text("id")?.takeIf { ID.matches(it) } ?: return@each null
             Computer(id, c.text("host_name"), c.text("own_name"), address, HostSystem.of(c.text("system")), macs(c), c.flag("forgot_us") == true)
-        }.distinctBy { it.id }
-    }
+        }
 
     /** False when it could not be written; then nothing has changed. */
     fun save(all: List<Computer>): Boolean {
@@ -90,7 +108,7 @@ internal class ComputerStore(private val folder: File, private val keys: (alias:
             throw Problem.Keystore
         }
         val known = computers.any { it.id == computer.id }
-        if (save(if (known) computers.map { if (it.id == computer.id) computer else it } else computers + computer)) return
+        if (save(if (known) computers.map { if (it.id == computer.id) computer else it } else computers + computer)) return dealtWith()
         if (before == null) file.remove() else file.seal(before)
         throw Problem.NotSaved
     }
@@ -101,6 +119,17 @@ internal class ComputerStore(private val folder: File, private val keys: (alias:
         SealedFile.Opened.Missing -> null
         SealedFile.Opened.Unreadable -> throw Problem.Keystore
     }
+
+    /** The token goes first, whatever happens to the rest. False when something of it is still there. */
+    fun remove(id: String): Boolean {
+        val gone = removeToken(id)
+        if (!save(computers.filter { it.id != id })) return false
+        dealtWith()
+        return gone
+    }
+
+    /** People have paired or forgotten a computer. The copy goes first: the next start sweeps when this one does not get to it. */
+    private fun dealtWith() { if (damaged.delete()) sweep() }
 
     fun removeToken(id: String): Boolean { sealed(id).remove(); return !tokenFile(id).exists() }
 
