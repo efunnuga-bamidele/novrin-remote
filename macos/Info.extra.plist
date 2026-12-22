@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Pair with a computer</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>novrinremote</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Novrin Remote connects to the computers you paired it with, wakes them, and lets your paired devices see this Mac when you turn that on.</string>
+</dict>
+</plist>
