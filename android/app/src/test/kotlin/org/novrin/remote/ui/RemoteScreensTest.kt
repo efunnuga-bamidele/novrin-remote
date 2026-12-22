@@ -246,7 +246,10 @@ class RemoteScreensTest {
         field("Address or link").assertTextContains("192.168.1.13")
         click("Back")
         clickInPage("Connect to Desk")
-        assertTrue(sees("not in this version yet"))
+        // The store of this test knows no computer, so the session ends at once
+        rule.waitUntil(5_000) { sees("Not connected") }
+        click("Back to my computers")
+        button("Connect to Desk").assertExists()
     }
 
     @Test fun `rename, forget and remember ask first and say what went wrong`(): Unit {

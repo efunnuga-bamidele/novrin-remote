@@ -69,7 +69,7 @@ fun RemoteScreens(state: RemoteState, actions: RemoteActions, about: About, star
     if (open != null) key(open) { CardQuestionWindow(open, actions) { asking = null } }
     else if (link != null && state.pairing?.let { it.isGoing && !it.fromLink } != true) LinkQuestion(link, state.pairing, actions)
 
-    if (page == Page.Session) { SessionPage(nav.id!!, home); return }
+    if (page == Page.Session) { SessionPage(nav.id!!, chosen, state.wakes[nav.id], actions, home); return }
     when (page) {
         Page.Settings -> NovrinScaffoldWithTitle("Settings", home) { SettingsPage(about) }
         Page.Add, Page.PairAgain -> NovrinScaffoldWithTitle(if (page == Page.Add) "Add a computer" else "Pair again", home) {
@@ -179,7 +179,7 @@ private fun Chips(content: @Composable () -> Unit) =
 private fun CardChip(text: String, label: String, enabled: Boolean = true, onClick: () -> Unit) = Chip(text, onClick, Modifier.semantics { contentDescription = label }, enabled)
 
 @Composable
-private fun WakeSteps(c: Computer, wake: Waked, actions: RemoteActions) = Column(Modifier.padding(top = 10.dp).semantics { liveRegion = LiveRegionMode.Polite }, Arrangement.spacedBy(8.dp)) {
+internal fun WakeSteps(c: Computer, wake: Waked, actions: RemoteActions) = Column(Modifier.padding(top = 10.dp).semantics { liveRegion = LiveRegionMode.Polite }, Arrangement.spacedBy(8.dp)) {
     wake.state.steps.filter { !wake.stopped || it.outcome != WakeStep.Outcome.Doing }.forEach { s ->
         Row(Modifier.semantics(mergeDescendants = true) {}, Arrangement.spacedBy(10.dp)) {
             val (glyph, colour, said) = when (s.outcome) {

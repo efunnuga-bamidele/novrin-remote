@@ -19,10 +19,10 @@ import org.novrin.remote.model.UdpSender
 import org.novrin.remote.model.Waking
 
 /** Holds the one set of [Parts] of the app. */
-class RemoteApp : Application() {
+open class RemoteApp : Application() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     // Off the main thread, because it reads files. Never backed up: the tokens stay on this device.
-    private val making = scope.async(start = CoroutineStart.LAZY) { Parts(Computers(File(noBackupFilesDir, "computers"))) }
+    private val making = scope.async(start = CoroutineStart.LAZY) { makeParts() }
 
     /** Outlives every screen. */
     val model by lazy { RemoteModel(scope, { deviceName }) { parts() } }
@@ -31,6 +31,9 @@ class RemoteApp : Application() {
     val deviceName: String get() = Proof.cleanName(Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL.orEmpty())
 
     suspend fun parts(): Parts = making.await()
+
+    /** Tests put in other ones. */
+    protected open fun makeParts() = Parts(Computers(File(noBackupFilesDir, "computers")))
 }
 
 class Parts(val computers: Computers, sender: PacketSender = UdpSender) {
