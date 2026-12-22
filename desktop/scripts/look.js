@@ -13,15 +13,21 @@ const base = { host, computers: [], notice: null, session: null, start: { can: t
 const phone = { id: "p", name: "My phone", kind: "android", rights: ["see", "control", "clipboard"], paired: minutes(9000), seen: minutes(4) }, laptop = { id: "l", name: LONG, kind: "windows", rights: ["see"], paired: minutes(90000), seen: null };
 const full = { ...host, on: true, addresses: ["192.168.1.20", "10.8.0.2"], devices: [phone, laptop], connected: { id: "p", name: phone.name, kind: "android", since: minutes(4) }, cards: [{ name: "Laptop", mac: "aa:bb:cc:dd:ee:01" }],
   connections: [{ device_id: "p", name: phone.name, for: "session", from: minutes(4), seconds: null }, { device_id: "l", name: LONG, for: "session", from: minutes(3000), seconds: 5000 }] };
-const list = [computer(20, "Desk at home", "ready", "Ready"), computer(21, LONG, "away", "Not reached", { detail: "This computer is on, but does not let this device in. Look there whether “Let my devices see this computer” is on." }), computer(22, "Laptop", "asleep", "Asleep or off")];
+const list = [computer("20", "Desk at home", "ready", "Ready"), computer("21", LONG, "away", "Not reached", { detail: "This computer is on, but does not let this device in. Look there whether “Let my devices see this computer” is on." }), computer("22", "Laptop", "asleep", "Asleep or off")];
 let number = 100;
-const session = (status, more) => ({ ...base, computers: list, session: { computer: 20, name: "Desk at home", status, reason: null, words: null, until: null, locked: false, paused: false, screens: [{ id: "1", name: "Screen 1", width: 1600, height: 1000, main: true }, { id: "2", name: "Screen 2", width: 1600, height: 1000, main: false }], screen: "1", can: { see: true, control: true, clipboard: true }, number, ...more } });
+const session = (status, more) => ({ ...base, computers: list, session: { computer: "20", name: "Desk at home", status, reason: null, words: null, until: null, locked: false, paused: false, screens: [{ id: "1", name: "Screen 1", width: 1600, height: 1000, main: true }, { id: "2", name: "Screen 2", width: 1600, height: 1000, main: false }], screen: "1", can: { see: true, control: true, clipboard: true }, number, ...more } });
 
 finish(async () => {
   fs.mkdirSync(folder, { recursive: true });
   const { win, page } = await standIn({ width: 1600, height: 1000 });
+  const tell = win.webContents.debugger;
+  tell.attach();
+  await tell.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await tell.sendCommand("Emulation.setUserAgentOverride", { userAgent: "Linux" }); // there the page has the command for the AppImage
+  win.webContents.reload();
+  await wait(1000);
   const other = new BrowserWindow({ show: false, width: 1600, height: 1000, useContentSize: true, webPreferences: { partition: "look" } });
-  await other.loadURL(`data:text/html,${encodeURIComponent("<!doctype html><body style='margin:0;background:linear-gradient(120deg,#246,#7ac);font:28px sans-serif;color:#123'><div style='margin:120px;padding:40px;width:900px;background:#fff;border-radius:12px'><h1>A letter</h1><p>The other computer, 1600 × 1000.</p></div>")}`);
+  await other.loadURL(`data:text/html,${encodeURIComponent("<!doctype html><body style='margin:0;background:linear-gradient(120deg,#246,#7ac);font:28px sans-serif;color:#123'><div style='margin:120px;padding:40px;width:900px;background:#fff;border-radius:12px'><h1>A letter</h1><p>The other computer, 1600 by 1000.</p></div>")}`);
   await wait(300);
   const jpeg = new Uint8Array((await other.webContents.capturePage(undefined, { stayHidden: true })).resize({ width: 1600, height: 1000 }).toJPEG(85));
   const send = (what) => win.webContents.send("remote-event", what);
@@ -31,7 +37,7 @@ finish(async () => {
   const state = (one) => { number++; send({ event: "state", state: one }); };
   const LOOKS = {
     computersnone: () => { state(base); at("computers"); },
-    computers: () => { state({ ...base, computers: list }); send({ event: "wake", id: 22, over: false, step: "own", words: "This device sent the wake signal for Laptop into its own network.", left: null }); send({ event: "wake", id: 22, over: false, step: "waiting", words: "Waiting for Laptop to answer…", left: 74 }); },
+    computers: () => { state({ ...base, computers: list }); send({ event: "wake", id: "22", over: false, step: "own", words: "This device sent the wake signal for Laptop into its own network.", left: null }); send({ event: "wake", id: "22", over: false, step: "waiting", words: "Waiting for Laptop to answer…", left: 74 }); },
     addcode: () => click("[data-do=add]"),
     addlink: () => click("input[value=link]"),
     rename: async () => { await click("[data-do=noAdd]"); await click("[data-do=rename]"); },
@@ -64,6 +70,7 @@ finish(async () => {
   }
   const sign = new BrowserWindow({ show: false, width: 420, height: 44, useContentSize: true, frame: false, webPreferences: { partition: "look" } });
   for (const [name, who] of [["sign", "My phone"], ["signlong", LONG]]) {
+    await sign.loadURL("about:blank"); // another name alone would not load the page again
     await sign.loadFile(path.join(__dirname, "../page/sign.html"), { hash: encodeURIComponent(who) }); await wait(200);
     fs.writeFileSync(path.join(folder, `${name}.png`), (await sign.webContents.capturePage(undefined, { stayHidden: true })).toPNG());
   }

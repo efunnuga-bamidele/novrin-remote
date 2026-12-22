@@ -120,12 +120,12 @@ function render() {
   fill($("bar"),
     ended ? button("back", "Back to my computers") : button("end", "Disconnect", { class: "chip end-it" }),
     h("strong", { class: "name", title: now.name }, now.name),
-    now.screens.length > 1 && h("select", { id: "screen", "aria-label": "Screen", disabled: !open }, now.screens.map((one) => h("option", { value: one.id }, one.name))),
+    !ended && [now.screens.length > 1 && h("select", { id: "screen", "aria-label": "Screen", disabled: !open }, now.screens.map((one) => h("option", { value: one.id }, one.name))),
     button("size", "Real size", { "aria-pressed": String(real), disabled: !open }),
     button("watch", "View only", { "aria-pressed": String(watching || (open && !now.can.control)), disabled: !open || !now.can.control }),
     button("special", "Keys", { "aria-expanded": String(special && may), "aria-controls": "special", disabled: !may }),
     button("give", "Send clipboard", { disabled: !open || !now.can.clipboard }), button("take", "Get clipboard", { disabled: !open || !now.can.clipboard }),
-    button("lock", "Lock", { disabled: !may }), button("sleep", "Sleep…", { disabled: !may }));
+    button("lock", "Lock", { disabled: !may }), button("sleep", "Sleep…", { disabled: !may })]);
   if ($("screen") && now.screen) $("screen").value = now.screen;
   $("special").hidden = !(special && may);
   fill($("special"),
@@ -155,10 +155,10 @@ export function show(session, computers) {
   $("session").hidden = false;
   if (before?.status === "open" && now.status !== "open") { held.clear(); keys.forget(); dropQuestion(); }
   render();
-  if (now.status === "open" && begun !== now.number) { begun = now.number; place(); if (now.can.control) canvas.focus(); }
   if (now.status === "busy" && asked !== now.number) {
     asked = now.number;
     ask({ title: "Take over?", words: now.words, yes: "Take over", no: "Leave it" }).then((yes) => { if (now?.status === "busy" && now.number === session.number) call(yes ? "takeOver" : "end"); });
   } else if (now.status !== "busy") { asked = 0; if (before?.status === "busy") dropQuestion(); }
+  if (now.status === "open" && begun !== now.number) { begun = now.number; place(); if (now.can.control) canvas.focus(); } // after the question is gone: behind one nothing takes the focus
   return true;
 }
