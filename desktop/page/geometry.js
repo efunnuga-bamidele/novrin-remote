@@ -1,0 +1,29 @@
+// Where the picture stands on the page, and which place on the other screen a point of the page is.
+const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+
+/** The size on the page, in CSS pixels: as large as the space allows, or one pixel of the picture on one pixel of this screen. */
+export function shownSize(picture, space, { real = false, ratio = 1 } = {}) {
+  if (!(picture.width > 0 && picture.height > 0)) return { width: 0, height: 0 };
+  const scale = real ? 1 / ratio : Math.max(0, Math.min(space.width / picture.width, space.height / picture.height));
+  return { width: picture.width * scale, height: picture.height * scale };
+}
+
+/** A point of the window as 0–1 of the picture. `box` is where the picture stands now, so scrolling is already in it.
+ *  Outside there is no place; while a button is held the nearest edge counts, so a drag can end at the edge. */
+export function placeIn(box, point, holding = false) {
+  if (!(box.width > 0 && box.height > 0)) return null;
+  const x = (point.x - box.left) / box.width, y = (point.y - box.top) / box.height;
+  if (!holding && (x < 0 || x > 1 || y < 0 || y > 1)) return null;
+  return { x: clamp(x, 0, 1), y: clamp(y, 0, 1) };
+}
+
+export const LARGEST = 7680;
+/** How large a picture to ask for: no larger than it is shown, so nothing travels in vain; in real size all there is. */
+export function sideToAskFor(space, { real = false, ratio = 1, screen = null } = {}) {
+  if (real) return LARGEST;
+  const shown = screen ? shownSize(screen, space) : space;
+  return clamp(Math.ceil(Math.max(shown.width, shown.height) * ratio), 320, LARGEST);
+}
+
+/** Pixels of the wheel into notches; one notch is 100 pixels in Chromium. */
+export const notches = (pixels) => clamp(pixels / 100, -50, 50);
