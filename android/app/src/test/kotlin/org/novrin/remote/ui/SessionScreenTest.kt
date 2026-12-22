@@ -48,7 +48,7 @@ class SessionScreenTest {
     private var touchpad by mutableStateOf(false)
     private var forgot by mutableStateOf(false)
     private lateinit var view: AndroidView
-    private val typing = Typing({ _, _ -> }, {}).apply { mayControl = true }
+    private val typing = Typing({ _, _ -> }, {}, {}).apply { mayControl = true }
     private val desk = Computer("1".repeat(64), "Desk", null, HostAddress.of("192.168.1.11", 8687)!!, HostSystem.Linux, listOf("aa:bb:cc:dd:ee:01"))
 
     /** Something like a desktop. */
@@ -189,9 +189,8 @@ class SessionScreenTest {
             state = s; rule.waitForIdle()
             captureScreenRoboImage("build/outputs/roborazzi/session-$name-$what.png")
         }
-        state = open
+        state = open.copy(notice = Session.TEXT_LOST)
         typing.keys.toggle(KeyNames.CONTROL)
-        typing.lost = true
         rule.waitForIdle()
         captureScreenRoboImage("build/outputs/roborazzi/session-$name-keys.png")
     }

@@ -17,7 +17,8 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class TypingTest {
     private val done = mutableListOf<String>()
-    private val typing = Typing({ name, down -> done += (if (down) "+" else "-") + name }, { done += it }).apply { mayControl = true }
+    private var lost = false
+    private val typing = Typing({ name, down -> done += (if (down) "+" else "-") + name }, { done += it }, { lost = true }).apply { mayControl = true }
 
     @Test fun `a long text goes in pieces and lines not faster than a host takes them`(): Unit = runTest {
         backgroundScope.launch { typing.run() }
@@ -32,19 +33,28 @@ class TypingTest {
         assertTrue("${done.size} in a second", done.size in 200..400)
         advanceTimeBy(5000)
         assertEquals(List(200) { listOf("a", "+Enter", "-Enter") }.flatten(), done)
-        assertFalse(typing.lost)
+        assertFalse(lost)
     }
 
     @Test fun `text that cannot be sent any more is said`(): Unit {
         typing.keys.toggle(KeyNames.ALT)
         typing.keys.press(KeyNames.TAB)
         typing.reset()
-        assertFalse("keys are not worth a word", typing.lost)
+        assertFalse("keys are not worth a word", lost)
         typing.keys.type("half")
         typing.mayControl = false
-        assertTrue(typing.lost)
-        typing.lost = false
+        assertTrue(lost)
+        lost = false
         typing.keys.type("late")
-        assertTrue(typing.lost)
+        assertTrue(lost)
+    }
+
+    @Test fun `a key that waits at the end of the line is said too`(): Unit {
+        typing.keys.press(KeyNames.ENTER)
+        typing.cutOff()
+        assertTrue(lost)
+        lost = false
+        typing.cutOff()
+        assertFalse("nothing waits any more", lost)
     }
 }
