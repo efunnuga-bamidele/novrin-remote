@@ -1,6 +1,7 @@
 package org.novrin.remote.ui
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -358,6 +359,7 @@ class SessionPageTest {
         viewer.sendsClipboard("theirs")
         waitFor("The clipboard of Desk is on this phone now.")
         assertEquals("theirs", phone.words)
+        assertTrue("Android does not show it", phone.primaryClip!!.description.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true)
         assertFalse(sees("Take the clipboard of Desk?"))
     }
 

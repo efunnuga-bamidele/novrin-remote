@@ -1,8 +1,11 @@
 package org.novrin.remote.ui
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
+import android.os.PersistableBundle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -112,6 +115,13 @@ private class PhoneClipboard(context: Context) {
     /** Null when there is no text. Files and pictures are not opened. */
     fun text(): String? = manager.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.ifEmpty { null }
 
-    /** False when Android does not take it: it hands on no more than about 1 MB, and a computer may send that much. */
-    fun keep(text: String): Boolean = try { manager.setPrimaryClip(ClipData.newPlainText("Novrin Remote", text)); true } catch (_: RuntimeException) { false }
+    /**
+     * False when Android does not take it: it hands on no more than about 1 MB, and a computer may send that much.
+     * It may be a password, so Android, which shows what is copied from 13 on, is told not to.
+     */
+    fun keep(text: String): Boolean {
+        val clip = ClipData.newPlainText("Novrin Remote", text)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+        return try { manager.setPrimaryClip(clip); true } catch (_: RuntimeException) { false }
+    }
 }
