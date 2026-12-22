@@ -1,0 +1,46 @@
+[Unit]
+Description=Novrin Remote waker (wakes computers at home when your paired devices ask for it)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/novrin-remote-waker run
+Restart=on-failure
+RestartSec=10
+
+# A user of its own that exists only while the waker runs. The state folder is /var/lib/novrin-remote-waker.
+DynamicUser=yes
+StateDirectory=novrin-remote-waker
+StateDirectoryMode=0700
+UMask=0077
+
+# No capabilities: the port is above 1024, and sending to a broadcast address needs none.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+# AF_NETLINK: the program ip asks the system for the networks over it. Not PrivateNetwork: the waker has to be in the
+# home network itself, or its signal reaches nobody.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+TasksMax=64
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target
