@@ -1,9 +1,9 @@
 # Novrin Remote for Android
 
-**Not finished.** The app pairs with computers and wakers (address and code, link, or QR code), lists them with their state,
+**Early version, never tried on a device.** The app pairs with computers and wakers (address and code, link, or QR code), lists them with their state,
 renames, forgets and wakes them, and changes their address. It shows the screen of a computer and controls it: fingers (directly or as a touchpad), a mouse, a
 hardware touchpad, a real keyboard, the on-screen keyboard, and a row of special keys. "More" has the choice of the
-screen, the clipboard in both directions, Lock and Sleep. What the app will do is in `../docs/design.md`.
+screen, the clipboard in both directions, Lock and Sleep. The design is in `../docs/design.md`.
 
 Tried only in tests on a Mac (Robolectric, a host played by the test), never on a device: everything about seeing and
 controlling, above all real on-screen keyboards, how much room they leave, Back while one is open, whether the bars of the
