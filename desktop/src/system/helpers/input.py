@@ -1,6 +1,6 @@
 """Moves the mouse and types on Linux, through /dev/uinput. Reads the lines that sink.js describes and refuses every other one.
-When the line in closes, a text that is still being typed stops, every key and button is let go, and the program ends."""
-import ctypes, fcntl, os, queue, re, struct, subprocess, sys, threading, time
+When the line in closes, nothing that still waits is done, every key and button is let go, and the program ends."""
+import ctypes, fcntl, os, queue, re, select, struct, subprocess, sys, threading, time
 
 EV_SYN, EV_KEY, EV_REL, EV_ABS = 0, 1, 2, 3
 WHEEL, HWHEEL, WHEEL_FINE, HWHEEL_FINE = 8, 6, 11, 12
@@ -10,6 +10,9 @@ BUTTONS = (0x110, 0x111, 0x112)
 # Every key but Power, Sleep and WakeUp.
 KEYS = [code for code in range(1, 249) if code not in (116, 142, 143)]
 CTRL, SHIFT, ALTGR, SPACE = 29, 42, 100, 57
+# So many lines may wait here. The others stay with sink.js, which has a limit of its own.
+MANY = 500
+CLOSED = select.POLLHUP | select.POLLERR | select.POLLNVAL | getattr(select, "POLLRDHUP", 0)
 LINE = re.compile(r"(?:m ([0-9]{1,5}) ([0-9]{1,5})|b ([0-2]) ([01])|s (-?[0-9]{1,5}) (-?[0-9]{1,5})|k ([0-9]{1,3}) ([01])|u ([0-9A-F]{2,6}))\n")
 
 
@@ -82,10 +85,11 @@ def signs_of(layout, variant):
         xkb = ctypes.CDLL("libxkbcommon.so.0")
         pointer, number = ctypes.c_void_p, ctypes.c_uint32
         for name, back, takes in (("xkb_context_new", pointer, [ctypes.c_int]), ("xkb_keymap_new_from_names", pointer, [pointer, pointer, ctypes.c_int]), ("xkb_keymap_num_levels_for_key", number, [pointer, number, number]),
-                                  ("xkb_keymap_key_get_syms_by_level", ctypes.c_int, [pointer, number, number, number, pointer]), ("xkb_keysym_to_utf32", number, [number])):
+                                  ("xkb_keymap_key_get_syms_by_level", ctypes.c_int, [pointer, number, number, number, pointer]), ("xkb_keysym_to_utf32", number, [number]), ("xkb_keymap_unref", None, [pointer]), ("xkb_context_unref", None, [pointer])):
             getattr(xkb, name).restype, getattr(xkb, name).argtypes = back, takes
         names = (ctypes.c_char_p * 5)(None, None, layout.encode(), variant.encode(), None)
-        keymap = xkb.xkb_keymap_new_from_names(xkb.xkb_context_new(0), names, 0)
+        context = xkb.xkb_context_new(0)
+        keymap = xkb.xkb_keymap_new_from_names(context, names, 0) if context else None
         signs = {}
         for level, held in enumerate(((), (SHIFT,), (ALTGR,), (SHIFT, ALTGR))) if keymap else ():
             for code in range(2, 90):
@@ -95,6 +99,10 @@ def signs_of(layout, variant):
                         point = xkb.xkb_keysym_to_utf32(found[0])
                         if point >= 32 and point != 127 and not 71 <= code <= 83:
                             signs.setdefault(chr(point), (code, held))
+        if keymap:
+            xkb.xkb_keymap_unref(keymap)
+        if context:
+            xkb.xkb_context_unref(context)
         return signs if "u" in signs else american()
     except (OSError, AttributeError):
         return american()
@@ -152,6 +160,8 @@ class Hands:
         if not self.fixed and time.monotonic() - self.looked > 5:
             self.signs = signs_of(*layout_name())
         self.looked = time.monotonic()
+        if self.over.is_set():  # asking for the layout can take seconds
+            return
         if sign in self.signs:
             return self.tap(*self.signs[sign])
         self.tap(self.signs["u"][0], (CTRL, SHIFT))
@@ -160,25 +170,34 @@ class Hands:
                 self.tap(*self.signs[digit])
         self.tap(SPACE)
 
-    def work(self, lines, say):
-        """Until the line in closes. Another thread reads, so the end is seen in the middle of a long text."""
-        waiting = queue.Queue()
-
-        def read():
+    def listen(self, file, waiting):
+        """Reads only while little waits, but sees at once that the other end is closed, however much is still unread."""
+        fd, watch, rest = file.fileno(), select.poll(), b""
+        while True:
+            room = waiting.qsize() < MANY
+            watch.register(fd, CLOSED | (select.POLLIN if room else 0))
+            happened = watch.poll(None if room else 20)
+            if not happened:
+                continue
+            data = b"" if happened[0][1] & CLOSED else os.read(fd, 4096)
+            if not data:
+                break
+            *lines, rest = (rest + data).split(b"\n")
             for line in lines:
-                waiting.put(line)
-            self.over.set()
-            waiting.put(None)
+                waiting.put(line.decode("ascii", "replace") + "\n")
+        self.over.set()
+        waiting.put(None)
 
-        threading.Thread(target=read, daemon=True).start()
+    def work(self, file, say):
+        """Until the line in closes. Then nothing more is done: the rest of a text would be missing before its Enter."""
+        waiting = queue.Queue()
+        threading.Thread(target=self.listen, args=(file, waiting), daemon=True).start()
         say("ready")
         try:
             while True:
                 line = waiting.get()
-                if line is None or (self.over.is_set() and line.startswith("u")):
-                    if line is None:
-                        break
-                    continue
+                if self.over.is_set():
+                    break
                 self.do(line)
         finally:
             self.keyboard.release()
@@ -201,7 +220,7 @@ def main():
         say("denied")
         return 1
     time.sleep(0.5)  # until the desktop has seen both
-    Hands(keyboard, pointer).work(open(0, encoding="ascii", errors="replace", newline="\n"), say)
+    Hands(keyboard, pointer).work(sys.stdin, say)
     return 0
 
 

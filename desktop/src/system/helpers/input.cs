@@ -35,6 +35,8 @@ namespace Novrin
         static readonly object Gate = new object();
         static readonly List<int> Keys = new List<int>(), Pressed = new List<int>(); // HashSet would need one more library
         static readonly Queue<Place> Targets = new Queue<Place>();
+        static readonly Queue<string> Waiting = new Queue<string>();
+        static volatile bool over;
         static uint own, seen, localAt, toldAt;
         static bool settled = true, moved, wasLocal, told;
 
@@ -46,16 +48,50 @@ namespace Novrin
             Thread watch = new Thread(Watch);
             watch.IsBackground = true;
             watch.Start();
+            Thread read = new Thread(Read);
+            read.IsBackground = true;
+            read.Start();
             Say("ready");
             try
             {
-                using (StreamReader lines = new StreamReader(Console.OpenStandardInput(), Encoding.ASCII))
-                {
-                    string line;
-                    while ((line = lines.ReadLine()) != null) { lock (Gate) { Do(line); } }
-                }
+                string line;
+                while ((line = Next()) != null) { lock (Gate) { if (!over) Do(line); } }
             }
             finally { lock (Gate) { ReleaseAll(); } }
+        }
+
+        // A thread of its own, so that the end is seen in the middle of a long text. What still waits then is not done.
+        static void Read()
+        {
+            try
+            {
+                using (StreamReader input = new StreamReader(Console.OpenStandardInput(), Encoding.ASCII))
+                {
+                    char[] some = new char[4096];
+                    StringBuilder line = new StringBuilder(); // ReadLine would give a line that was cut off too
+                    int count;
+                    while ((count = input.Read(some, 0, some.Length)) > 0)
+                    {
+                        for (int i = 0; i < count; i++)
+                        {
+                            if (some[i] != '\n') { line.Append(some[i]); continue; }
+                            lock (Waiting) { Waiting.Enqueue(line.ToString()); Monitor.Pulse(Waiting); }
+                            line.Length = 0;
+                        }
+                    }
+                }
+            }
+            catch (IOException) { }
+            finally { lock (Waiting) { over = true; Monitor.Pulse(Waiting); } }
+        }
+
+        static string Next()
+        {
+            lock (Waiting)
+            {
+                while (!over && Waiting.Count == 0) Monitor.Wait(Waiting);
+                return over ? null : Waiting.Dequeue();
+            }
         }
 
         static void Say(string word) { try { Console.Out.WriteLine(word); Console.Out.Flush(); } catch (IOException) { } }

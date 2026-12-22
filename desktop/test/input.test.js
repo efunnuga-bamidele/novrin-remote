@@ -86,6 +86,50 @@ test("the whole way to the Linux helper; what is down is let go when its line cl
   assert.deepEqual(events(folder, "pointer"), ["3 0 5", "3 1 6", "1 273 1", "2 12 -40", "2 11 -120", "2 8 -1", "1 273 0"]);
 });
 
+const COMMAND = "rm -r /home/me/old things";
+test("a text that is cut off gets no Enter, no click and no other key any more", async (t) => {
+  const { folder, command } = python(t), sink = new HelperSink({ platform: "linux", command: command("slow") }), typed = () => events(folder, "keyboard");
+  t.after(() => sink.stop());
+  sink.start();
+  await until(() => sink.state().ready, "ready");
+  sink.key("ControlRight", true);
+  sink.text(COMMAND);
+  sink.key("Enter", true); sink.key("Enter", false); sink.text("\n"); sink.move(5, 6); sink.button("left", true); sink.scroll(0, 3);
+  await until(() => typed().length > 8, "the text has begun");
+  sink.stop();
+  await until(() => typed().at(-1) === "1 97 0", "what was held is let go");
+  await wait(200);
+  assert.ok(typed().length < 2 * COMMAND.length, "it stopped in the middle");
+  assert.equal(typed().at(-1), "1 97 0");
+  assert.ok(!typed().includes("1 28 1"), "no Enter");
+  assert.deepEqual(events(folder, "pointer"), []);
+});
+
+test("little waits in the Linux helper, so the limit holds; rest() stops all of it at once", async (t) => {
+  const { folder, command } = python(t), sink = new HelperSink({ platform: "linux", command: command("slow") }), typed = () => events(folder, "keyboard");
+  t.after(() => sink.stop());
+  sink.start();
+  await until(() => sink.state().ready, "ready");
+  sink.key("ControlRight", true);
+  for (let i = 0; i < 40; i++) { sink.text("a".repeat(10000)); await wait(5); } // 2 MB of lines
+  await wait(300);
+  assert.equal(sink.key("Enter", true), false, "full");
+  assert.equal(sink.key("ControlLeft", false), true, "letting go always goes in");
+  sink.rest();
+  await until(() => typed().at(-1) === "1 97 0", "what was held is let go", 1000);
+  const { length } = typed();
+  await until(() => sink.state().ready, "ready again");
+  await wait(200);
+  assert.equal(typed().length, length, "nothing of the old text");
+  assert.equal(sink.key("KeyB", true), true);
+  await until(() => typed().at(-1) === "1 48 1", "it works again");
+});
+
+test("what the keyboard layout was read from is given back", (t) => {
+  const [file, args] = python(t).command("layout"), { stdout, stderr } = spawnSync(file, args, { encoding: "utf8" });
+  assert.deepEqual([stderr, JSON.parse(stdout)], ["", [7, 5]]);
+});
+
 test("a helper that cannot work says why; one that dies comes back", async (t) => {
   const node = (code) => [process.execPath, ["-e", code]], start = (platform, command) => { const sink = new HelperSink({ platform, command }); t.after(() => sink.stop()); sink.start(); return sink; };
   const denied = start("linux", node("console.log('denied')")), missing = start("win32", ["/nowhere/powershell.exe", []]), failed = start("win32", node("process.exit(3)"));
@@ -111,6 +155,8 @@ test("the text for Windows: C# 5, balanced, ASCII, warnings ignored; fixed comma
   const open = [];
   for (const sign of bare.replace(/[^(){}[\]]/g, "")) if ("({[".includes(sign)) open.push(sign); else assert.equal(open.pop() + sign, { ")": "()", "}": "{}", "]": "[]" }[sign]);
   assert.deepEqual(open, []);
+  assert.match(bare, /while \(\(line = Next\(\)\) != null\) \{ lock \(Gate\) \{ if \(!over\) Do\(line\); \} \}/); // after the end nothing that waits is done
+  assert.doesNotMatch(bare, /ReadLine/);
   assert.match(ps, /-IgnoreWarnings/);
   assert.doesNotMatch(ps, /\$args|param|Invoke-Expression|iex/i);
   const [file, args] = COMMANDS.win32();

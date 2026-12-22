@@ -1,6 +1,6 @@
 // Moves the mouse and types, through one small program that is started once and reads lines. This file is the only one that writes them:
 //   m X Y (0 to 65535 over all screens), b 0-2 0|1 (left, right, middle), s DX DY (120 = one notch), k CODE 0|1, u HEX (one character)
-// Only numbers go in. When the line in closes, the program lets go of every key and button and ends.
+// Only numbers go in. When the line in closes, the program does nothing more, lets go of every key and button and ends.
 "use strict";
 const { spawn } = require("node:child_process");
 const { EventEmitter } = require("node:events");
@@ -31,7 +31,7 @@ const COMMANDS = {
 
 /** The sink of a host (see host/session.js). Events: "local" (somebody at the computer itself, only Windows), "change" (state() is new). */
 class HelperSink extends EventEmitter {
-  #platform; #command; #child = null; #ready = false; #problem = null; #again = null; #rest = [0, 0]; #typing = 0;
+  #platform; #command; #child = null; #ready = false; #problem = null; #again = null; #rest = [0, 0]; #typed = false; #full = false;
   constructor({ platform = process.platform, command = COMMANDS[platform]?.() } = {}) {
     super();
     if (!command) throw new Error(`No helper for ${platform}`);
@@ -62,20 +62,20 @@ class HelperSink extends EventEmitter {
     child.on("error", () => { why = "missing"; gone(); });
     child.on("close", gone);
   }
-  /** Closing the line lets go of everything; killing comes only when that did not end it. */
+  /** Closing the line lets go of everything; killing comes only when that did not end it. What still waits here is thrown away: end() would send it first. */
   stop() {
     clearTimeout(this.#again);
     const child = this.#child;
     this.#child = null;
-    this.#typing = 0;
+    this.#typed = this.#full = false;
     this.#set(false, null);
     if (!child) return;
-    child.stdin.end();
+    child.stdin.destroy();
     const late = setTimeout(() => child.kill("SIGKILL"), KILL);
     child.on("close", () => clearTimeout(late));
   }
-  /** The session is over. Linux types slowly; what is left of a long text must not go on without a session. */
-  rest() { if (Date.now() < this.#typing) { this.stop(); this.start(); } }
+  /** For the end of a session, a lock, or a right that was taken away: what is left of a text is not typed any more. Linux types slowly and does not say when it is done, so there any text counts. */
+  rest() { if (this.#typed || this.#child?.stdin.writableLength > 0) { this.stop(); this.start(); } }
 
   move(x, y) { this.#write(LINE.move(x, y)); }
   button(name, down) { this.#write(LINE.button(BUTTONS.indexOf(name), down), !down); }
@@ -92,11 +92,14 @@ class HelperSink extends EventEmitter {
     const press = (code) => LINE.key(keyCode(this.#platform, code), true) + LINE.key(keyCode(this.#platform, code), false);
     const signs = [...text.replace(/\r\n?/g, "\n")].filter((sign) => /[\n\t]|[^\p{Cc}\p{Cs}]/u.test(sign));
     if (!signs.length || !this.#write(signs.map((sign) => (sign === "\n" ? press("Enter") : sign === "\t" ? press("Tab") : LINE.sign(sign.codePointAt(0)))).join(""))) return;
-    if (this.#platform === "linux") this.#typing = Math.max(this.#typing, Date.now()) + signs.reduce((ms, sign) => ms + (sign < "\x7f" ? 10 : 60), 200);
+    this.#typed = this.#platform === "linux";
   }
-  /** Nobody wants to have typed later what cannot be typed now. Letting go always goes in. */
+  /** Nobody wants to have typed later what cannot be typed now. Letting go always goes in. After a refusal nothing goes in until all is typed: an Enter would run a command that lost its end. */
   #write(lines, always = false) {
-    if (!this.#ready || (!always && this.#child.stdin.writableLength > FULL)) return false;
+    if (!this.#ready) return false;
+    const waits = this.#child.stdin.writableLength;
+    this.#full = this.#full ? waits > 0 : !always && waits > FULL;
+    if (this.#full && !always) return false;
     this.#child.stdin.write(lines);
     return true;
   }
