@@ -19,6 +19,7 @@ Words: the **host** is the computer that is seen; the **viewer** is the device i
 3. Only paired devices. Pairing needs a code read from the host's own screen, and the host's owner sees which device was paired.
 4. While somebody is connected the host shows it all the time (menu bar or tray in another colour, and a small panel on top: "My phone sees this screen" with **Disconnect**). There is no hidden or silent mode and no setting for one.
 5. Every device has its own rights: `see`, `control`, `clipboard`. New devices get `see` and `control`; `clipboard` is off. The host enforces them, whatever the viewer asks.
+   The Mac app also drops a viewer's own mouse and keys in its windows, except on **Disconnect**, so a device cannot click itself more rights. This stops clicks, not a determined person: with `control` a device acts as the user, and can reach the app's files and other programs.
 6. Moving the mouse or typing on the host itself always wins: the viewer's input is ignored for 1 second after it (where the system lets the host tell the two apart; otherwise say so).
 7. When a connection ends, for whatever reason, every key and button that is still down is released.
 8. The host keeps a list of the last 200 connections (who, when, how long) and shows it. Keys, text, clipboard and pictures are never written down anywhere.
@@ -31,7 +32,7 @@ hex SHA-256 of the DER certificate, and viewers accept exactly the one they pair
 
 Every message is a frame: 1 byte type, 4 bytes length (big endian), then the content. Type 1: JSON (at most 64 KB; 1 MB for `clipboard`). Type 2: picture (at most 16 MB, only host to viewer).
 A wrong type, a too long frame or broken JSON ends the connection. JSON messages have `"t"`. Unknown `t` and unknown fields are ignored.
-Before `welcome` a connection may live 10 seconds and send at most 4 KB. At most 8 such connections at once, 4 a second per address.
+Before `welcome` a connection may live 10 seconds and send at most 4 KB. At most 8 such connections at once, of those 3 per address, and 4 a second per address.
 
 Both sides send `{"t":"ping","n":1}` every 5 s and answer with `{"t":"pong","n":1}`. Nothing heard for 15 s: the connection is dead.
 
@@ -97,6 +98,7 @@ The waker speaks this same protocol with the same pairing, answers `welcome` wit
 - A device that connects again takes the place of its own older session without `take_over`.
 - Letting go of a key or button always gets through, whatever the limits.
 - `welcome` and `state` hold `"input":false` while the device may control but the computer does not let the app (a permission is missing). Without the field it works. `state` is sent again when that changes. The viewer says "This computer does not allow control yet. Allow it there in the settings."
+- After a viewer sends `lock` or `sleep` its input is ignored at once, until the host really is open again.
 - Lines that only wake count in the list of connections, not in the visible sign; at most 8 at once.
 
 ## What each system allows

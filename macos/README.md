@@ -18,6 +18,8 @@ It is off until you turn it on under **This computer**. Then:
 - Only devices you paired with a code get in, and only from your home network or VPN.
 - While one is connected, a sign with its name and a Disconnect button stays on every screen. There is no hidden mode.
 - You choose for each device whether it may see the screen, use the mouse and keyboard, and share the clipboard (off at first).
+- A connected device cannot use Novrin Remote itself, only its Disconnect button, so it cannot simply click itself more rights.
+- A device that may use the mouse and keyboard can do nearly everything else you can do on this Mac, also in Terminal and System Settings. Give that right only to devices you trust like this Mac.
 - Keys, text, pictures and the clipboard are never written down. The last 200 connections are.
 
 macOS asks for two permissions, in System Settings, Privacy & Security:

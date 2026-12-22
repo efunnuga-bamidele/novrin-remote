@@ -19,6 +19,18 @@ struct HostIdentity: Sendable {
         try store.save(new)
         return try HostIdentity(new)
     }
+    /// Moves a file that is there but of no use aside, and says where to. One that cannot even be read stays; `load` complains about it.
+    static func setAsideDamaged(in folder: AppFolder) -> URL? {
+        let store = JSONStore<Kept>(folder: folder, name: "identity.json")
+        switch try? store.load() {
+        case .damaged(let at): return at
+        case .value(let kept) where (try? HostIdentity(kept)) == nil:
+            let at = folder.file("\(store.name).damaged-\(UUID().uuidString.prefix(8))")
+            do { try FileManager.default.moveItem(at: folder.file(store.name), to: at) } catch { return nil }
+            return at
+        default: return nil
+        }
+    }
     private init(_ kept: Kept) throws {
         let kind = [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeyClass: kSecAttrKeyClassPrivate] as CFDictionary
         guard let key = SecKeyCreateWithData(kept.key as CFData, kind, nil), let certificate = SecCertificateCreateWithData(nil, kept.certificate as CFData),

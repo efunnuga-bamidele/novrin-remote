@@ -41,6 +41,7 @@ struct RootView: View {
         let host = navigation.host
         if let t = navigation.computers.trouble, t != hidden { Banner(symbol: "exclamationmark.triangle.fill", title: t) { Button("Dismiss") { hidden = t } } }
         if let p = host.problem { Banner(symbol: "exclamationmark.triangle.fill", title: p) { Button("Dismiss") { host.problem = nil } } }
+        if let n = host.notice { Banner(symbol: "hand.raised.fill", title: n) { Button("Dismiss") { host.notice = nil } } }
         if let n = host.news { Banner(symbol: "info.circle.fill", title: n) { Button("Dismiss") { host.news = nil } } }
         if let m = navigation.message { Banner(symbol: "info.circle.fill", title: m) { Button("Dismiss") { navigation.message = nil } } }
     }

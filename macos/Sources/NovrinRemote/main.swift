@@ -37,7 +37,10 @@ import RemoteCore
         super.init()
     }
 
-    func applicationWillFinishLaunching(_ notification: Notification) { NSApp.mainMenu = MainMenu.make(app: "Novrin Remote") }
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = MainMenu.make(app: "Novrin Remote")
+        (NSApp as? RemoteApp)?.hands = navigation.host.hands
+    }
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
         if SelfTest.runIfAsked(self) { return }
@@ -51,7 +54,7 @@ import RemoteCore
         menuBar = MenuBar(navigation.host) { [unowned self] in panel }
         let event = NSAppleEventManager.shared().currentAppleEvent
         let atLogin = event?.eventID == kAEOpenApplication && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
-        if !atLogin || navigation.computers.trouble != nil || navigation.host.problem != nil { showWindow() }
+        if !atLogin || navigation.computers.trouble != nil || navigation.host.problem != nil || navigation.host.damage != nil { showWindow() }
     }
     /// Quitting waits until every key and button is let go of and the other side knows.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -88,6 +91,8 @@ import RemoteCore
     }
 }
 
+// The first call decides which class the app has
+_ = RemoteApp.shared
 IconExport.runIfAsked(emblem: .remote, palette: .pink)
 let delegate = AppDelegate()
 NSApplication.shared.delegate = delegate

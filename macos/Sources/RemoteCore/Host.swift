@@ -82,6 +82,8 @@ public actor RemoteHost {
     static let mostWaiting = 8, mostStrangers = 4, mostOfOne = 3, perSecond = 4, mostTries = 5, mostPast = 200, mostTargets = 32, mostHelping = 8
 
     public nonisolated let updates: AsyncStream<Status>
+    /// Files that could not be understood at the start. They were kept under these names, and the devices have to pair again.
+    public nonisolated let damaged: [URL]
     private let publish: AsyncStream<Status>.Continuation
     private let store: JSONStore<Kept>, parts: Parts, name: String, port: Int, timing: Timing, onlyThisMac: Bool
     private let allows: @Sendable (Peer) -> Bool, caller: @Sendable (NWEndpoint) -> Peer?
@@ -102,7 +104,9 @@ public actor RemoteHost {
         (updates, publish) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         store = JSONStore(folder: folder, name: "host.json")
         (self.parts, self.name, self.port, self.timing, self.onlyThisMac, self.allows, self.caller) = (parts, name, port, timing, onlyThisMac, allows, caller)
-        if case .value(let k) = try store.load() { kept = k }
+        var aside: [URL] = []
+        switch try store.load() { case .value(let k): kept = k; case .damaged(let at): aside = [at]; case .missing: break }
+        damaged = aside + [HostIdentity.setAsideDamaged(in: folder)].compactMap(\.self)
     }
 
     public var status: Status {

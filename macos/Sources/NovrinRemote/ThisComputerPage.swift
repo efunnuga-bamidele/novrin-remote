@@ -13,10 +13,16 @@ struct ThisComputerPage: View {
     var body: some View {
         let s = host.status
         Scroll(title: "This computer") {
+            if let d = host.damage {
+                Pane(title: "Pair your devices again") {
+                    Trouble(text: d)
+                    Button("Dismiss") { host.damage = nil }.buttonStyle(.chip)
+                }
+            }
             if let v = s.viewer {
                 Pane {
                     SettingRow("\(v.name) sees this screen", note: "Since \(v.since.formatted(date: .omitted, time: .shortened)).") {
-                        Button("Disconnect") { Task { await host.disconnect() } }.buttonStyle(.chip)
+                        Button("Disconnect") { Task { await host.disconnect() } }.buttonStyle(.chip).background(DisconnectPlace())
                     }
                     if !host.noticesLocalInput { Note("macOS does not tell Novrin Remote when you use the mouse or keyboard here yourself, so your own moves do not hold back those of \(v.name). Press Disconnect to be alone.") }
                 }
@@ -31,7 +37,7 @@ struct ThisComputerPage: View {
                 }
             }
             permissions
-            if s.isOn, s.port != nil { pairing(s.code) }
+            if s.isOn, s.port != nil { pairing(s.viewer == nil ? s.code : nil) }
             Pane(title: "Devices") {
                 if s.devices.isEmpty { Note("No device is paired with this Mac yet.") }
                 ForEach(s.devices) { d in device(d) }
