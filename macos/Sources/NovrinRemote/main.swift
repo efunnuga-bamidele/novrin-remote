@@ -16,14 +16,14 @@ import RemoteCore
 
     override init() {
         let e = ProcessInfo.processInfo.environment
-        var folder = AppFolder(app: "Novrin Remote"), demo = false
+        var folder = AppFolder(app: "Novrin Remote"), demo = false, isTest = false
         #if DEBUG
         // An example never touches the real lists
-        if e["NOVRIN_DEMO"] != nil { demo = true; folder = Demo.folder; Demo.prepare() }
+        if let own = SelfTest.folder { (folder, isTest) = (own, true) } else if e["NOVRIN_DEMO"] != nil { demo = true; folder = Demo.folder; Demo.prepare() }
         #endif
-        let isPretend = demo || e["NOVRIN_DATA"]?.isEmpty == false || Bundle.main.bundleURL.pathExtension != "app"
+        let isPretend = demo || isTest || e["NOVRIN_DATA"]?.isEmpty == false || Bundle.main.bundleURL.pathExtension != "app"
         // Without a bundle there is no real run, so it keeps its things apart too
-        if isPretend, !demo, e["NOVRIN_DATA"]?.isEmpty != false { folder = AppFolder(url: .temporaryDirectory.appendingPathComponent("novrin-remote-unpackaged")) }
+        if isPretend, !demo, !isTest, e["NOVRIN_DATA"]?.isEmpty != false { folder = AppFolder(url: .temporaryDirectory.appendingPathComponent("novrin-remote-unpackaged")) }
         let name = Host.current().localizedName ?? "Mac"
         let memory = MemoryTokens(), computers = Computers(folder: folder, tokens: isPretend ? memory : KeychainTokens(), name: name)
         if demo { computers.list.forEach { memory.save("example", for: $0.id) } }
@@ -40,6 +40,7 @@ import RemoteCore
     func applicationWillFinishLaunching(_ notification: Notification) { NSApp.mainMenu = MainMenu.make(app: "Novrin Remote") }
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
+        if SelfTest.runIfAsked(self) { return }
         switch ProcessInfo.processInfo.environment["NOVRIN_PANEL"] {
         case nil: if Snapshot.runIfAsked(window) { return }
         case "sign": if Snapshot.runIfAsked(Snapshot.window(SignView(viewer: Demo.viewer) {})) { return }
