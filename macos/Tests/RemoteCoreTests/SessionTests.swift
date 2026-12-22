@@ -8,11 +8,12 @@ import Testing
 final class Relay: Sendable {
     let port: Int
     private let cutNow = OSAllocatedUnfairLock(initialState: false)
-    init(to host: Int) throws {
+    init(to host: Int, port wanted: Int = 0) throws {
         @Sendable func here(_ p: Int) -> sockaddr_in { var a = sockaddr_in(); a.sin_family = sa_family_t(AF_INET); a.sin_port = in_port_t(p).bigEndian; a.sin_addr.s_addr = inet_addr("127.0.0.1"); return a }
         @Sendable func with(_ a: inout sockaddr_in, _ f: (UnsafeMutablePointer<sockaddr>) -> Int32) -> Int32 { withUnsafeMutablePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1, f) } }
         let l = socket(AF_INET, SOCK_STREAM, 0), size = socklen_t(MemoryLayout<sockaddr_in>.size)
-        var a = here(0), n = size
+        var a = here(wanted), n = size, on: Int32 = 1
+        setsockopt(l, SOL_SOCKET, SO_REUSEADDR, &on, 4)
         try #require(with(&a) { bind(l, $0, size) } == 0 && listen(l, 1) == 0 && with(&a) { getsockname(l, $0, &n) } == 0)
         port = Int(in_port_t(bigEndian: a.sin_port))
         Thread.detachNewThread { [cutNow] in
@@ -32,7 +33,48 @@ final class Relay: Sendable {
     func cut() { cutNow.withLock { $0 = true } }
 }
 
+/// The first start takes a while, as on a real Mac.
+final class SlowScreen: ScreenSource {
+    let inner = FakeScreen(), wait = OSAllocatedUnfairLock(initialState: 200)
+    var mayCapture: Bool { true }
+    var isLocked: Bool { false }
+    func screens() async -> [ScreenInfo] { await inner.screens() }
+    func changes() -> AsyncStream<ScreenChange> { inner.changes() }
+    func start(_ setup: CaptureSetup, deliver: @escaping @Sendable (any Shot) -> Void) async throws { try? await Task.sleep(for: .milliseconds(wait.withLock { w in defer { w = 0 }; return w })); try await inner.start(setup, deliver: deliver) }
+    func stop() async { await inner.stop() }
+}
+
 @Suite(.serialized) struct SessionTests {
+    @Test func anOldSessionsLateStopDoesNotEndTheNewOne() async throws {
+        let source = SlowScreen(), old = Streamer(source) { _ in }, new = Streamer(source) { _ in }
+        let wish = Streamer.Wish(screen: await source.screens()[0], index: 0, side: 800, quality: 60, fps: 15)
+        let starting = Task { await old.show(wish) }
+        try await Task.sleep(for: .milliseconds(50))
+        _ = await old.show(nil)
+        #expect(source.inner.setup == nil)
+        #expect(await new.show(wish))
+        _ = await starting.value
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(source.inner.setup != nil)
+    }
+    @Test func theViewerHearsWhetherControlIsAllowed() async throws {
+        let r = try await Rig { $0.look = 0.05 }, d = try await r.paired()
+        r.input.may.withLock { $0 = false }
+        let (c, w) = try await r.session(d.token)
+        let late = c.cancel(after: 10)
+        defer { late.cancel() }
+        #expect(w["input"] == false && w["state"] == "open")
+        r.input.may.withLock { $0 = true }
+        let a = try await c.nextMessage()
+        #expect(a.t == "state" && a["input"] == nil && a["state"] == "open")
+        r.input.may.withLock { $0 = false }
+        #expect(try await c.nextMessage()["input"] == false)
+        // without the right to control it is not said
+        try await r.host.set([.see], for: d.id)
+        #expect(try await c.nextMessage().t == "rights")
+        #expect(try await c.nextMessage() == Message("state", ["state": "open"]))
+        await r.host.stop()
+    }
     @Test func aDroppedSocketReleasesKeysAtOnce() async throws {
         let r = try await Rig(), d = try await r.paired(), relay = try Relay(to: r.address.port)
         let c = try await Channel.dial(Address(host: "127.0.0.1", port: relay.port)!, pin: r.fingerprint, timeout: 5).channel

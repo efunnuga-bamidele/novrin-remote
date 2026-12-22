@@ -63,6 +63,8 @@ public protocol InputSink: Sendable {
     func send(_ input: RemoteInput, screen: String)
     /// Seconds since somebody at this computer used its mouse or keyboard.
     var sinceLocalInput: Double { get }
+    /// Whether this computer lets the app move the mouse and type. Only looks, never asks.
+    var mayControl: Bool { get }
 }
 
 public protocol ClipboardSink: Sendable {

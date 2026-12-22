@@ -1,16 +1,28 @@
 import Foundation
+import ImageIO
 import NovrinKit
 import os
 @testable import RemoteCore
 import Testing
 
+/// With `real` it is a grey JPEG as bright as its number; 99 is a broken one.
 struct FakeShot: Shot {
     let n: Int, width, height: Int
+    var real = false
     func changes(since earlier: any Shot) -> [PixelRect] { (earlier as! FakeShot).n == n ? [] : [PixelRect(x: 16, y: 16, w: 32, h: 32)] }
-    func jpeg(_ part: PixelRect, quality: Int) -> Data? { Data("\(n)".utf8) }
+    func jpeg(_ part: PixelRect, quality: Int) -> Data? { real && n != 99 ? greyJPEG(n, part.w, part.h) : Data("\(n)".utf8) }
+}
+func greyJPEG(_ n: Int, _ w: Int, _ h: Int) -> Data {
+    let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!, v = CGFloat(n) / 255
+    c.setFillColor(CGColor(srgbRed: v, green: v, blue: v, alpha: 1))
+    c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+    let d = NSMutableData(), to = CGImageDestinationCreateWithData(d, "public.jpeg" as CFString, 1, nil)!
+    CGImageDestinationAddImage(to, c.makeImage()!, nil)
+    CGImageDestinationFinalize(to)
+    return d as Data
 }
 final class FakeScreen: ScreenSource {
-    struct S { var locked = false, setup: CaptureSetup?, deliver: (@Sendable (any Shot) -> Void)?, listeners: [AsyncStream<ScreenChange>.Continuation] = [] }
+    struct S { var locked = false, real = false, setup: CaptureSetup?, deliver: (@Sendable (any Shot) -> Void)?, listeners: [AsyncStream<ScreenChange>.Continuation] = [] }
     let s = OSAllocatedUnfairLock(initialState: S())
     var mayCapture: Bool { true }
     var isLocked: Bool { s.withLock { $0.locked } }
@@ -19,11 +31,12 @@ final class FakeScreen: ScreenSource {
     func changes() -> AsyncStream<ScreenChange> { let (a, c) = AsyncStream<ScreenChange>.makeStream(); s.withLock { $0.listeners.append(c) }; return a }
     func start(_ setup: CaptureSetup, deliver: @escaping @Sendable (any Shot) -> Void) async throws { s.withLock { $0.setup = setup; $0.deliver = deliver }; show(0) }
     func stop() async { s.withLock { $0.setup = nil; $0.deliver = nil } }
-    func show(_ n: Int) { let (d, c) = s.withLock { ($0.deliver, $0.setup) }; if let d, let c { d(FakeShot(n: n, width: c.width, height: c.height)) } }
+    func show(_ n: Int) { let (d, c, real) = s.withLock { ($0.deliver, $0.setup, $0.real) }; if let d, let c { d(FakeShot(n: n, width: c.width, height: c.height, real: real)) } }
     func lock(_ on: Bool) { s.withLock { $0.locked = on; return $0.listeners }.forEach { $0.yield(.locked(on)) } }
 }
 final class FakeInput: InputSink {
-    let all = OSAllocatedUnfairLock<[RemoteInput]>(initialState: []), local = OSAllocatedUnfairLock(initialState: 100.0)
+    let all = OSAllocatedUnfairLock<[RemoteInput]>(initialState: []), local = OSAllocatedUnfairLock(initialState: 100.0), may = OSAllocatedUnfairLock(initialState: true)
+    var mayControl: Bool { may.withLock { $0 } }
     func begin() {}
     func end() {}
     func send(_ input: RemoteInput, screen: String) { all.withLock { $0.append(input) } }
@@ -38,7 +51,7 @@ final class Notes: ClipboardSink, Indicator, MagicSender {
     func hide() async { shown.withLock { $0.append("-") } }
     func send(_ packet: Data) -> Int { packets.withLock { $0.append(packet) }; return 1 }
 }
-func until(_ s: Double = 5, _ what: () async -> Bool) async -> Bool {
+func until(_ s: Double = 5, isolation: isolated (any Actor)? = #isolation, _ what: () async -> Bool) async -> Bool {
     let t = ContinuousClock.now
     while seconds(since: t) < s { if await what() { return true }; try? await Task.sleep(for: .milliseconds(10)) }
     return false

@@ -6,7 +6,7 @@ import os
 /// The times of the protocol, in seconds. Only tests change them.
 public struct Timing: Sendable {
     var beforeWelcome = 10.0, ping = 5.0, dead = 15.0, codeLives = 600.0, localWins = 1.0
-    var connect = 8.0, reconnect = 60.0, wake = 90.0, wakePause = 1.0
+    var connect = 8.0, reconnect = 60.0, again = 0.5, wake = 90.0, wakePause = 1.0, look = 1.0
     public init() {}
 }
 
@@ -115,6 +115,24 @@ final class Channel: Sendable {
         return o
     }
 
+    private static func accepts(_ fingerprint: String, _ pin: String?) -> Bool { pin == nil || pin == fingerprint }
+
+    /// Sends this and waits for that answer. An error of the other side is thrown as a `Problem`.
+    func ask(_ m: Message, for t: String, within s: Double) async throws -> Message {
+        let late = cancel(after: s)
+        defer { late.cancel() }
+        return try await withTaskCancellationHandler {
+            send(m)
+            do {
+                while true {
+                    let a = try await nextMessage()
+                    if a.t == t { return a }
+                    if a.t == "error" { throw Problem(code: a["code"]?.text ?? "", words: a["message"]?.text) }
+                }
+            } catch let p as Problem { throw p } catch is FrameError { throw Problem.badAnswer } catch { try Task.checkCancellation(); throw Problem.notReached }
+        } onCancel: { cancel() }
+    }
+
     /// Connects as a viewer. The certificate is judged before anything is sent; without a `pin` it is only noted.
     static func dial(_ address: Address, pin: String?, timeout: Double, reader: FrameReader = FrameReader()) async throws -> (channel: Channel, fingerprint: String) {
         let tls = NWProtocolTLS.Options(), seen = OSAllocatedUnfairLock<String?>(initialState: nil)
@@ -126,7 +144,7 @@ final class Channel: Sendable {
             guard let leaf = (SecTrustCopyCertificateChain(sec_trust_copy_ref(trust).takeRetainedValue()) as? [SecCertificate])?.first else { return answer(false) }
             let f = sha256(SecCertificateCopyData(leaf) as Data)
             seen.withLock { $0 = f }
-            answer(pin == nil || pin == f)
+            answer(accepts(f, pin))
         }, DispatchQueue(label: "org.novrin.remote.pin"))
         let parameters = NWParameters(tls: tls, tcp: tcp())
         parameters.preferNoProxies = true
@@ -135,12 +153,12 @@ final class Channel: Sendable {
         defer { late.cancel() }
         do { try await withTaskCancellationHandler { try await channel.start() } onCancel: { channel.cancel() } } catch {
             try Task.checkCancellation()
-            if let f = seen.withLock({ $0 }), let pin, f != pin { throw Problem.otherCertificate }
+            if let f = seen.withLock({ $0 }), !accepts(f, pin) { throw Problem.otherCertificate }
             if let p = error as? Problem { throw p }
             if case .tls = error as? NWError { throw Problem.badAnswer }
             throw Problem.notReached
         }
-        guard let f = seen.withLock({ $0 }), pin == nil || pin == f else { channel.cancel(); throw Problem.otherCertificate }
+        guard let f = seen.withLock({ $0 }), accepts(f, pin) else { channel.cancel(); throw Problem.otherCertificate }
         return (channel, f)
     }
 

@@ -9,7 +9,7 @@ actor HostSession {
     nonisolated let deviceID: String
     private let channel: Channel, screen: any ScreenSource, input: any InputSink, clipboard: any ClipboardSink, timing: Timing
     private let streamer: Streamer, side: Int
-    private var rights: Set<Right>, screens: [ScreenInfo], locked: Bool, wish: Streamer.Wish?
+    private var rights: Set<Right>, screens: [ScreenInfo], locked: Bool, blocked = false, wish: Streamer.Wish?
     /// What the viewer asked for last. The screen may be away for a while and come back.
     private var asked: (id: String?, side: Int, quality: Int, fps: Int)?
     private var over = false, ended: [CheckedContinuation<Void, Never>] = []
@@ -29,11 +29,12 @@ actor HostSession {
         channel.reading { [rights] in $0.total = nil; $0.clipboard = rights.contains(.clipboard) }
         if !over {
             input.begin()
-            channel.send(welcome.adding(["rights": .texts(Self.sorted(rights)), "screens": .list(screens.map(\.json)), "state": locked ? "locked" : "open"]))
+            channel.send(welcome.adding(["rights": .texts(Self.sorted(rights)), "screens": .list(screens.map(\.json))]).adding(state()))
             await withTaskGroup(of: Void.self) { group in
                 group.addTask { while let m = try? await self.channel.nextMessage(), await self.took(m) {} }
                 group.addTask { [channel, timing] in await channel.keepAlive(timing) }
                 group.addTask { for await c in changes { await self.changed(c) }; while !Task.isCancelled { try? await Task.sleep(for: .seconds(60)) } }
+                group.addTask { [timing] in while !Task.isCancelled { try? await Task.sleep(for: .seconds(timing.look)); await self.look() } }
                 await group.next()
                 over = true
                 release()
@@ -49,6 +50,12 @@ actor HostSession {
         finished = true
     }
     private var finished = false
+    /// `input` is there only while the device may control but this computer does not let the app.
+    private func state() -> KeyValuePairs<String, Json> {
+        blocked = rights.contains(.control) && !input.mayControl
+        return blocked ? ["state": locked ? "locked" : "open", "input": false] : ["state": locked ? "locked" : "open"]
+    }
+    private func look() { if !over, blocked != (rights.contains(.control) && !input.mayControl) { channel.send(Message("state", state())) } }
     func start(with r: Set<Right>) { rights = r }
     /// It never came to `run`.
     func abandon() {
@@ -72,6 +79,7 @@ actor HostSession {
         if !new.contains(.control) { release() }
         channel.reading { $0.clipboard = new.contains(.clipboard) }
         channel.send(Message("rights", ["rights": .texts(Self.sorted(new))]))
+        look()
         await apply()
     }
     /// The owner sends the clipboard of this computer.
@@ -95,7 +103,7 @@ actor HostSession {
             guard now != locked else { return }
             locked = now
             if now { release() }
-            channel.send(Message("state", ["state": now ? "locked" : "open"]))
+            channel.send(Message("state", state()))
         case .stopped(byOwner: true):
             // not from in here: `end` waits for this to be over
             Task { await self.end("disconnected") }
