@@ -10,6 +10,12 @@ internal fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 private fun Char.isAsciiDigit() = this in '0'..'9'
 private fun Char.isAsciiWord() = isAsciiDigit() || this in 'a'..'z' || this in 'A'..'Z'
 
+/** A name to show on one line: no control characters, none that turn the direction of writing, at most 60 characters. */
+internal fun oneLine(name: String): String? {
+    val clean = name.replace(Regex("[\\x00-\\x1f\\x7f-\\x9f\\u2028-\\u202e\\u2066-\\u2069]+"), " ").trim()
+    return clean.codePoints().limit(60).toArray().let { String(it, 0, it.size) }.trim().ifEmpty { null }
+}
+
 object PairingCode {
     /** The ten characters in capitals; case, spaces and dashes do not matter, and O, I and L are read as digits. */
     fun normalise(typed: String): String? {
@@ -32,10 +38,7 @@ object Proof {
         Mac.getInstance("HmacSHA256").run { init(SecretKeySpec(code.toByteArray(), "HmacSHA256")); doFinal(message.toByteArray()) }.hex()
 
     /** The name as the host will read it: it replaces the same characters, and the proof has to be about the same name. */
-    fun cleanName(name: String): String {
-        val clean = name.replace(Regex("[\\x00-\\x1f\\x7f-\\x9f\\u2028-\\u202e\\u2066-\\u2069]+"), " ").trim()
-        return clean.codePoints().limit(60).toArray().let { String(it, 0, it.size) }.trim().ifEmpty { "Android" }
-    }
+    fun cleanName(name: String): String = oneLine(name) ?: "Android"
 }
 
 /** Where a host is: an address or a name, and a port. Only made by [of] and [typed], which check it. */
