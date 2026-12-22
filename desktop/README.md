@@ -13,6 +13,7 @@ See, control and wake your own computers from your other devices. Off until its 
 - Somebody at the computer wins for one second. There is no keyboard hook, so while the viewer moves the mouse without a break, only the mouse at the computer is noticed; typing there is noticed at the next short break.
 
 **Linux.** Needs Python 3 and the rule `linux/60-novrin-remote.rules` in `/usr/lib/udev/rules.d` (from the package) or `/etc/udev/rules.d` (by hand), and then signing in again.
+- Under Wayland other windows could cover the sign that somebody is watching. So the app starts itself once more under X11 (Xwayland) there. Without Xwayland this computer cannot be shown; it can still see the others.
 - Under Wayland the desktop itself asks which screen may be seen, after each start, and shows its own sign for as long as the host is on. Which screen was chosen is only known from its size: with two screens of the same size the pointer can land on the wrong one.
 - Text is typed through the keyboard layout in use, as GNOME, X11 or `/etc/default/keyboard` tell it. Where none of them does, an American keyboard is assumed and other layouts get wrong letters. Caps Lock at the computer turns letters around.
 - Characters that are not on the layout (é on an American keyboard, emoji) are typed with Ctrl+Shift+U. Only programs with GTK or IBus understand that; in others, such as many Qt programs and terminals, a "u" with digits or nothing appears. Send such text with the clipboard instead.
@@ -21,4 +22,4 @@ See, control and wake your own computers from your other devices. Off until its 
 
 ## Not tried yet
 
-Nothing here ran on a real Windows or Linux computer so far: not the C# text (only checked for its form), not a real `/dev/uinput`, not the capture of a real screen, not the Wayland question, not lock and sleep.
+Nothing here ran on a real Windows or Linux computer so far: not the C# text (only checked for its form), not a real `/dev/uinput`, not the capture of a real screen, not the Wayland question, not lock and sleep. Taking the screen through the Wayland portal while the app itself runs under Xwayland is untested, and so is starting the AppImage once more.
