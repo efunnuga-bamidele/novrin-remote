@@ -78,6 +78,19 @@ class ComputersTest {
         assertEquals(emptySet<String>(), files())
     }
 
+    @Test fun `a Keystore that fails for a moment costs no token when pairing again`(): Unit = test {
+        val all = computers()
+        paired(all)
+        keys.values.single().fails = true
+        val again = async { problem { all.pair(host.address, code, "Phone", id) } }
+        host.next().pair(code)
+        assertEquals(Problem.Keystore, again.await())
+        keys.values.single().fails = false
+        val opening = async { computers().open(id, 2560) }
+        assertEquals(FakeHost.TOKEN, host.next().welcome().getValue("token").jsonPrimitive.content)
+        opening.await().line.close()
+    }
+
     @Test fun `another certificate at a known address changes nothing`(): Unit = test {
         val all = computers()
         val c = paired(all)

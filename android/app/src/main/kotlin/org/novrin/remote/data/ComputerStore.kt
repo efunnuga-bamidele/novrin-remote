@@ -102,14 +102,20 @@ internal class ComputerStore(private val folder: File, private val keys: (alias:
     /** Adds a computer, or replaces the one with the same id in its place. When it throws, everything is as before. */
     fun keep(computer: Computer, token: String) {
         val file = sealed(computer.id)
-        val before = file.open()
+        val before = file.read()
         if (!file.seal(token.toByteArray())) {
-            if (before == null) file.remove()
+            // One that only cannot be read now may be read again later
+            if (before == SealedFile.Opened.Missing) file.remove()
             throw Problem.Keystore
         }
         val known = computers.any { it.id == computer.id }
         if (save(if (known) computers.map { if (it.id == computer.id) computer else it } else computers + computer)) return dealtWith()
-        if (before == null) file.remove() else file.seal(before)
+        when (before) {
+            SealedFile.Opened.Missing -> file.remove()
+            // The computer is in the list and takes the new token
+            SealedFile.Opened.Unreadable -> Unit
+            is SealedFile.Opened.Bytes -> file.seal(before.bytes)
+        }
         throw Problem.NotSaved
     }
 

@@ -3,6 +3,7 @@ package org.novrin.remote.net
 import java.io.EOFException
 import java.io.IOException
 import java.net.Socket
+import java.util.concurrent.ConcurrentSkipListMap
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLSocket
 import kotlinx.coroutines.CoroutineScope
@@ -49,7 +50,8 @@ class Line internal constructor(private val raw: Socket, private val ssl: SSLSoc
     }
 
     private class Incoming(val said: FromHost, val bytes: Int)
-    private class Outgoing(val frame: ByteArray, val isMissed: Boolean = false)
+    /** Without a [frame] it is a ping. */
+    private class Outgoing(val frame: ByteArray?, val isMissed: Boolean = false)
 
     // A few only: a viewer that cannot follow lets the host wait instead of filling the memory with pictures.
     private val incoming = Channel<Incoming>(8)
@@ -64,8 +66,13 @@ class Line internal constructor(private val raw: Socket, private val ssl: SSLSoc
         private set
 
     @Volatile private var written = 0L
+    /** The number of each ping without an answer, and what was [written] before it. */
+    private val asked = ConcurrentSkipListMap<Long, Long>()
     private val had = MutableStateFlow(0L)
-    /** How many texts, pressed keys and clipboards had gone out when the newest message of the host, a pong too, began to come. */
+    /**
+     * How many texts, pressed keys and clipboards the host has surely read: it reads in order, and has answered a ping
+     * that went out after them. Anything else it says may have been on its way before.
+     */
     val heard: StateFlow<Long> = had.asStateFlow()
 
     /** When the last bytes came, whole frame or not. */
@@ -141,16 +148,18 @@ class Line internal constructor(private val raw: Socket, private val ssl: SSLSoc
             }
             while (true) {
                 val header = take(Frames.HEADER)
-                val before = written
                 val size = Frames.length(header)
                 pausing { waiting.first { it == 0L || it + size <= MAX_WAITING } }
                 val content = take(size)
-                had.value = before
                 val said = Frames.read(header[0].toInt(), content) ?: continue
                 when (said) {
                     // Not waiting for room: with so much unsent, nothing gets through anyway.
                     is FromHost.Ping -> outgoing.trySend(Outgoing(Frames.json(Say.pong(said.n))))
-                    FromHost.Pong -> Unit
+                    is FromHost.Pong -> asked.remove(said.n)?.let { read ->
+                        asked.headMap(said.n).clear()
+                        had.value = read
+                        if (read < written) outgoing.trySend(Outgoing(null))
+                    }
                     else -> {
                         if (said is FromHost.Welcome) welcomed = true
                         waiting.update { it + size }
@@ -179,7 +188,17 @@ class Line internal constructor(private val raw: Socket, private val ssl: SSLSoc
     private suspend fun write() {
         try {
             val to = ssl.outputStream
-            for (out in outgoing) { to.write(out.frame); if (out.isMissed) written++ }
+            var pings = 0L
+            fun ping() {
+                asked[++pings] = written
+                to.write(Frames.json(Say.ping(pings)))
+            }
+            for (out in outgoing) {
+                if (out.frame == null) { ping(); continue }
+                to.write(out.frame)
+                // Asked at once whether it arrived; while an answer is owed, the reader asks again after it.
+                if (out.isMissed) { written++; if (asked.isEmpty()) ping() }
+            }
         } catch (_: IOException) {
             // The reader finds out why, and perhaps reads a last word first.
             outgoing.close()
@@ -187,10 +206,9 @@ class Line internal constructor(private val raw: Socket, private val ssl: SSLSoc
     }
 
     private suspend fun ping() {
-        var n = 0L
         while (true) {
             clock.sleep(PING_MS)
-            outgoing.trySend(Outgoing(Frames.json(Say.ping(++n))))
+            outgoing.trySend(Outgoing(null))
         }
     }
 
