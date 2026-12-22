@@ -93,13 +93,19 @@ public actor RemoteHost {
         return s
     }
     private func tell() { publish.yield(status) }
-    private func save() throws { do { try store.save(kept) } catch { throw Problem.notSaved }; tell() }
+    /// What was decided holds at once, also when it cannot be written down.
+    private func save() throws { defer { tell() }; do { try store.save(kept) } catch { throw Problem.notSaved } }
 
     // MARK: for the owner
 
     /// After the start of the app: listens only when the owner had turned it on.
     public func resume() { if kept.on { listen() }; tell() }
-    public func turnOn() throws { kept.on = true; try save(); listen(); tell() }
+    public func turnOn() throws {
+        kept.on = true
+        do { try save() } catch { kept.on = listening != nil; tell(); throw error }
+        listen()
+        tell()
+    }
     public func turnOff() async throws { kept.on = false; await stop(); try save() }
     /// Ends everything but stays turned on for next time. Has to be waited for before the app quits.
     public func stop() async {
@@ -127,8 +133,8 @@ public actor RemoteHost {
     }
     public func remove(_ id: String) async throws {
         kept.devices.removeAll { $0.id == id }
-        try save()
         if current?.deviceID == id { await current?.end("removed") }
+        try save()
     }
     public func removeTarget(_ mac: String) throws { kept.targets.removeAll { $0.mac == mac }; try save() }
     public func send(clipboard text: String) async throws { try await current?.send(clipboard: text) }

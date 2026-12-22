@@ -135,7 +135,12 @@ extension Channel {
         let r = try await Rig(allows: { _ in false })
         #expect(try await r.ask(Message("hello", ["token": "x"]))["code"]?.text == "not_home_network")
         try await r.host.turnOff()
-        await #expect(throws: Problem.notReached) { _ = try await r.dial() }
+        // the system closes the door a moment later; nobody gets in meanwhile
+        var problem: Problem?
+        #expect(await until {
+            do { _ = try await r.dial(); Issue.record("somebody got in while it was off"); return true } catch { problem = error as? Problem }
+            return problem == .notReached
+        })
         let fresh = try RemoteHost(folder: AppFolder(url: r.folder.url.appendingPathComponent("new")), name: "x", parts: .init(screen: r.screen, input: r.input, clipboard: r.notes, indicator: r.notes, magic: r.notes, known: { [] }), port: 0, timing: Timing(), onlyThisMac: true) { _ in true }
         await fresh.resume()
         try await Task.sleep(for: .milliseconds(200))
@@ -226,6 +231,26 @@ extension Channel {
         r.notes.willing.withLock { $0 = false }
         #expect(try await r.session(a.token).1.t == "error")
         await r.host.stop()
+    }
+    @Test func whatTheOwnerDecidesHoldsWhenNothingCanBeSaved() async throws {
+        let r = try await Rig(), a = try await r.paired("A"), b = try await r.paired("B"), files = FileManager.default
+        let (first, _) = try await r.session(a.token)
+        try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: r.folder.url.path)
+        defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: r.folder.url.path) }
+        await #expect(throws: Problem.notSaved) { try await r.host.set([.see], for: a.id) }
+        first.send(RemoteInput.key("KeyA", down: true).message)
+        await #expect(throws: Problem.notSaved) { try await r.host.remove(a.id) }
+        #expect(await first.ends() && r.input.got.isEmpty)
+        #expect(await r.host.status.devices.map(\.id) == [b.id])
+        #expect(try await r.session(a.token).1["code"]?.text == "unauthorized")
+        try await Task.sleep(for: .seconds(1.1))
+        let (second, _) = try await r.session(b.token)
+        await #expect(throws: Problem.notSaved) { try await r.host.turnOff() }
+        #expect(await second.ends())
+        let s = await r.host.status
+        #expect(!s.isOn && s.port == nil && s.viewer == nil)
+        await #expect(throws: Problem.notSaved) { try await r.host.turnOn() }
+        #expect(await !r.host.status.isOn)
     }
     @Test func aSlowViewerGetsFewButTheNewest() async throws {
         let r = try await Rig(), d = try await r.paired()

@@ -88,6 +88,7 @@ extension ViewerSession { var over: Bool { if case .ended = state { true } else 
         s.show(ViewWish(screen: "1", side: 640, quality: 50, fps: 10))
         #expect(await until { r.screen.setup?.width == 640 })
         s.send(.key("KeyA", down: true))
+        #expect(await until { r.input.got.last == .key("KeyA", down: true) })
         relay.cut()
         #expect(await until { s.state == .again && r.screen.setup == nil } && s.picture != nil)
         var second: Relay?

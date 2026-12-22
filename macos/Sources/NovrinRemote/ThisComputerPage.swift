@@ -1,3 +1,4 @@
+import CoreImage.CIFilterBuiltins
 import NovrinUI
 import RemoteCore
 import SwiftUI
@@ -75,10 +76,15 @@ struct ThisComputerPage: View {
         Pane(title: "Pair a device") {
             if let code {
                 Text(code.shown).font(.system(size: 34, weight: .semibold, design: .monospaced)).textSelection(.enabled).accessibilityLabel("Code: \(code.code.map(String.init).joined(separator: " "))")
-                Note("Type it on the other device, with one of the addresses below. It works once, until \(code.expires.formatted(date: .omitted, time: .shortened)).")
+                Note("Scan one of the pictures with the other device, or type the address and the code there. It works once, until \(code.expires.formatted(date: .omitted, time: .shortened)).")
                 ForEach(code.links, id: \.text) { l in
-                    SettingRow(l.address.label, note: "The link holds the address and the code. Send it only to your own device.") {
-                        Button(copied == l.text ? "Copied" : "Copy Link") { around.copy(l.text); copied = l.text }.buttonStyle(.chip).accessibilityLabel("Copy the link with \(l.address.label)")
+                    HStack(spacing: 16) {
+                        if let qr = Self.qr(l.text) { Image(decorative: qr, scale: 1).interpolation(.none).resizable().frame(width: 148, height: 148).clipShape(.rect(cornerRadius: 10)) }
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(l.address.label).font(.system(size: 14, weight: .medium)).textSelection(.enabled)
+                            Note("The picture and the link hold the address and the code. Show or send them only to your own device.")
+                            Button(copied == l.text ? "Copied" : "Copy Link") { around.copy(l.text); copied = l.text }.buttonStyle(.chip).accessibilityLabel("Copy the link with \(l.address.label)")
+                        }
                     }
                 }
                 if code.links.isEmpty { Trouble(text: "This Mac is not in a home network or VPN now, so no device can reach it.") }
@@ -88,6 +94,15 @@ struct ThisComputerPage: View {
                 Button("Show a Code") { host.newCode() }.buttonStyle(.chip)
             }
         }
+    }
+
+    /// Dark on white with a quiet edge of four, as cameras need it.
+    static func qr(_ text: String) -> CGImage? {
+        let f = CIFilter.qrCodeGenerator()
+        (f.message, f.correctionLevel) = (Data(text.utf8), "M")
+        guard let code = f.outputImage else { return nil }
+        let all = code.extent.insetBy(dx: -3, dy: -3)
+        return CIContext().createCGImage(code.composited(over: CIImage(color: .white).cropped(to: all)), from: all)
     }
 
     private func device(_ d: Device) -> some View {
