@@ -88,7 +88,7 @@ class Viewer extends EventEmitter {
     waking.done.then(({ awake, reason }) => { this.#wakings.delete(waking); this.#set(id, awake ? "ready" : reason); });
     return waking;
   }
-  /** Tells every waker the network cards of this computer, so that other devices can wake it too. Gives [{ name, words }], one for each waker. */
+  /** Tells every waker the network cards of this computer, so that other devices can wake it too. Gives [{ name, done, words }], one for each waker; empty without one. */
   remember(id) {
     const computer = this.#store.get(id);
     if (!computer.mac.length) throw new Trouble("no_card");

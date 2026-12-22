@@ -175,3 +175,13 @@ test("a link only asks, one question at a time", async () => {
   await good;
   assert.deepEqual(paired, [link]);
 });
+test("a port that is taken: words that name it, kept for a page that opens later", async (t) => {
+  const first = await fakeHost(t), second = await fakeHost(t, { port: first.port, on: false }), viewer = new Viewer({ folder: temporary(t), safeStorage, name: "x", platform: "win32", interfaces: {} });
+  const bridge = createBridge({ host: second.host, viewer, start: START, clipboard: {}, send() {} }), { problem } = await bridge.answer("turnOn", []);
+  assert.equal(problem.kind, "port");
+  assert.ok(problem.message.includes(`Port ${first.port} is already in use`) && problem.message.includes("already running"), problem.message);
+  assert.deepEqual([bridge.state().host.on, bridge.state().host.problem], [false, problem.message]);
+  await first.host.close();
+  await bridge.answer("turnOn", []);
+  assert.deepEqual([bridge.state().host.on, bridge.state().host.problem], [true, null]);
+});

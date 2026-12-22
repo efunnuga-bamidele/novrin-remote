@@ -51,6 +51,11 @@ finish(async () => {
   await click("[data-do=size]");
   await wait(400);
 
+  // The wheel turned towards the person goes down over there too.
+  await mouse("mouseWheel", 500, 400, { deltaX: 0, deltaY: 120 });
+  const [, across, down] = await until(() => did.find(([what]) => what === "scroll"), "the wheel");
+  assert.deepEqual([across, down], [0, -3]);
+
   did.length = 0;
   await mouse("mousePressed", 500, 400, { button: "left", clickCount: 1 }); await mouse("mouseReleased", 500, 400, { button: "left", clickCount: 1 });
   await key("rawKeyDown", "Tab", { windowsVirtualKeyCode: 9 }); await key("keyUp", "Tab", { windowsVirtualKeyCode: 9 });

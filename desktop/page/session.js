@@ -1,6 +1,6 @@
 // The page of one session: the picture of the other computer, and mouse and keyboard while the picture has the focus.
 import { h, fill } from "./dom.js";
-import { sideToAskFor, placeIn, shownSize, notches } from "./geometry.js";
+import { sideToAskFor, placeIn, shownSize, lines } from "./geometry.js";
 import { createKeys, HELD, SPECIAL } from "./keys.js";
 import { createPainter } from "./painter.js";
 import { ask, call, dropQuestion, say } from "./talk.js";
@@ -69,7 +69,7 @@ canvas.addEventListener("contextmenu", (event) => event.preventDefault());
 canvas.addEventListener("wheel", (event) => {
   if (!active()) return;
   event.preventDefault();
-  remote.scroll(notches(event.deltaX), notches(event.deltaY));
+  remote.scroll(lines(event.wheelDeltaX), lines(event.wheelDeltaY));
 }, { passive: false });
 
 canvas.addEventListener("keydown", (event) => { if (!active() || event.isComposing) return; event.preventDefault(); keys.down(event); });

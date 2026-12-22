@@ -26,5 +26,5 @@ export function sideToAskFor(space, { real = false, ratio = 1, screen = null } =
   return clamp(Math.min(all, Math.ceil(Math.max(shown.width, shown.height) * ratio)), 320, LARGEST);
 }
 
-/** Pixels of the wheel into notches; one notch is 100 pixels in Chromium. */
-export const notches = (pixels) => clamp(pixels / 100, -50, 50);
+/** `wheelDelta` into the lines of the protocol. A notch is 120 there on every system and 3 lines; turned up and to the left is positive on both sides. */
+export const lines = (delta) => clamp(delta / 40, -50, 50);

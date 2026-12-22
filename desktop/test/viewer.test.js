@@ -379,6 +379,8 @@ test("waking: from here, through every helper, and then it answers", async (t) =
   assert.deepEqual(await viewer.remember(id), [{ name: "NAS", done: true, words: "NAS can wake Raw now." }]);
   assert.deepEqual([[...known], viewer.knownMacs()], [[MAC], [MAC]]);
   assert.throws(() => viewer.wake(waker), { kind: "no_card" });
+  viewer.forget(waker);
+  assert.deepEqual(await viewer.remember(id), [], "without a waker there is nobody to tell");
 });
 test("waking: 90 seconds, and then the truth", async (t) => {
   const time = clock(), start = time.now(), { fake, viewer, id } = await paired(t, { interfaces: { en0: [{ address: "10.0.0.2", netmask: "255.0.0.0", family: "IPv4", internal: false, mac: MAC }] } }, { ...time, wake: async () => 1 });

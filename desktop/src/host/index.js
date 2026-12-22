@@ -84,7 +84,10 @@ class Host extends EventEmitter {
     if (this.#door) return;
     const { port, bind, limits, times, peerOf, source, sink, lock } = this.#options;
     const door = createDoor({ identity: this.#identity, limits, times, peerOf, greet: (line) => this.#greet(line) });
-    this.#port = await door.listen(port, bind);
+    try { this.#port = await door.listen(port, bind); } catch (error) {
+      if (!["EADDRINUSE", "EACCES"].includes(error.code)) throw error; // Windows says EACCES when another program keeps the port to itself
+      throw new Trouble("port", `Port ${port} is already in use on this computer, so your devices cannot get in. Most likely Novrin Remote is already running here for another person who is signed in. Quit it there, or restart this computer, and turn this on again.`, { cause: error });
+    }
     this.#door = door;
     // Where the system asks at the computer (Wayland), it asks now, while the owner is there. A "no" is told to the viewer later.
     source.prepare?.().catch((error) => this.emit("trouble", error));

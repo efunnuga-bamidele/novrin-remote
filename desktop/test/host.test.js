@@ -356,6 +356,7 @@ test("wake and remember, beside a session", async (t) => {
   await wait(1010);
   assert.equal(await ask({ t: "wake", mac: "aa:bb:cc:dd:ee:01" }), "woken");
   assert.equal(await ask({ t: "wake", mac: "x" }), "unauthorized");
+  assert.deepEqual(fake.host.state().cards, [{ name: "NAS", mac: "aa:bb:cc:dd:ee:02" }]);
   assert.equal(await ask({ t: "remember", name: "", mac: "aa:bb:cc:dd:ee:03" }), "internal");
   for (let i = 1; i < 32; i++) assert.equal(await ask({ t: "remember", name: "x", mac: `aa:bb:cc:00:00:${i.toString(16).padStart(2, "0")}` }), "remembered");
   assert.equal(await ask({ t: "remember", name: "x", mac: "aa:bb:cc:dd:ee:03" }), "internal");
