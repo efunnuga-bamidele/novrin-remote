@@ -69,7 +69,7 @@ test("the Linux helper's bytes: pointer, buttons, wheel, keys and text", (t) => 
 test("the whole way to the Linux helper; what is down is let go when its line closes", async (t) => {
   const { folder, command } = python(t), sink = new HelperSink({ platform: "linux", command: command("work") });
   t.after(() => sink.stop());
-  assert.equal(sink.key("KeyA", true), false); // not ready: nothing is kept for later
+  assert.equal(sink.key("KeyA", true), null); // not ready: nothing is kept for later
   sink.start();
   await until(() => sink.state().ready, "ready");
   assert.deepEqual(sink.state(), { ready: true, localWins: false, problem: null });
@@ -113,7 +113,7 @@ test("little waits in the Linux helper, so the limit holds; rest() stops all of 
   sink.key("ControlRight", true);
   for (let i = 0; i < 40; i++) { sink.text("a".repeat(10000)); await wait(5); } // 2 MB of lines
   await wait(300);
-  assert.equal(sink.key("Enter", true), false, "full");
+  assert.equal(sink.key("Enter", true), null, "full");
   assert.equal(sink.key("ControlLeft", false), true, "letting go always goes in");
   sink.rest();
   await until(() => typed().at(-1) === "1 97 0", "what was held is let go", 1000);
@@ -232,7 +232,7 @@ test("Linux: an error while the host is on makes it unknown, with an event", { t
   assert.deepEqual(told, [[true, true], [false, false]]);
 });
 
-test("Windows: known as soon as it has answered, unknown until then", async () => {
+test("Windows: known as soon as it has answered, unknown until then", async (t) => {
   let state = "unknown";
   const power = Object.assign(new EventEmitter(), { getSystemIdleState: () => state }), lock = new WindowsLock({ powerMonitor: power }), told = [], now = () => [lock.locked(), lock.unknown];
   lock.on("change", () => told.push(now()));
@@ -242,4 +242,11 @@ test("Windows: known as soon as it has answered, unknown until then", async () =
   assert.deepEqual(now(), [false, false]);
   power.emit("lock-screen");
   assert.deepEqual([now(), told], [[true, false], [[false, false], [true, false]]]);
+  lock.stop();
+  const saver = new WindowsLock({ powerMonitor: power, again: 10 });
+  t.after(() => saver.stop());
+  state = "locked"; await saver.start();
+  assert.equal(saver.locked(), true);
+  state = "active"; // a screen saver ended, and nobody tells
+  await until(() => !saver.locked(), "it is open again");
 });

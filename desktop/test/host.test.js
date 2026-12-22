@@ -271,6 +271,7 @@ test("the host decides about the rights, whatever is asked", async (t) => {
   assert.deepEqual(sink.did, ["move 43712 32833", "move 21867 65", "left down", "scroll 0 1", "KeyA down", "text a", "left up", "KeyA up"]);
   assert.deepEqual([fake.acts, board.text, (await line.next("clipboard")).text], [["lock"], "x", "x"]);
   assert.equal(source.grabs.length, 0, "no pictures without the right to see");
+  await wait(1050); // "lock" cut the text off, and after that nothing is typed until the device paused
   line.send({ t: "key", key: "KeyB", down: true });
   await sync(3);
   host.setRights(id, []);

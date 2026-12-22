@@ -94,11 +94,43 @@ test("at most 10000 characters wait to be typed", async (t) => {
   assert.equal(sink.did.length, 10);
   lock.set(true); // what waited is not typed any more
   lock.set(false);
-  line.send({ t: "text", text: "a" });
+  line.send({ t: "key", key: "Enter", down: true }); // half a text was typed: this would run it
   await sync(line, 2);
+  assert.equal(sink.did.length, 10);
+  await wait(1050);
+  line.send({ t: "text", text: "a" });
+  await sync(line, 3);
   assert.equal(sink.did.at(-1), "text a");
 });
 
+test("after a text was lost, neither its end nor an Enter comes, until the device paused", async (t) => {
+  const fake = await fakeHost(t), { sink } = fake, { token } = await newDevice(t, fake), line = await hello(t, fake, token);
+  const enter = () => { line.send({ t: "key", key: "Enter", down: true }); line.send({ t: "key", key: "Enter", down: false }); }, typed = () => sink.did.filter((one) => /^text|Enter down/.test(one));
+  let pings = 0;
+  sink.slow = false; // as on Windows: nothing waits, only the sink itself refuses
+  sink.text = function (text) { if (text.startsWith("full")) return false; this.did.push(`text ${text}`); return true; };
+  line.send({ t: "key", key: "ShiftLeft", down: true });
+  for (const text of ["full", "; rm -rf ./build\n"]) line.send({ t: "text", text });
+  enter();
+  line.send({ t: "key", key: "ShiftLeft", down: false });
+  await sync(line, pings += 1);
+  assert.deepEqual([typed(), sink.did.at(-1)], [[], "ShiftLeft up"], "letting go gets through");
+  await wait(1050);
+  line.send({ t: "text", text: "a" });
+  await sync(line, pings += 1);
+  assert.deepEqual(typed(), ["text a"]);
+  line.send({ t: "text", text: "x".repeat(1001) }); // too long: lost whole
+  enter();
+  await sync(line, pings += 1);
+  assert.deepEqual(typed(), ["text a"]);
+  sink.emit("local"); // what is typed while the person here wins is lost, and so is the Enter after it
+  await wait(700);
+  line.send({ t: "text", text: "lost" });
+  await wait(400);
+  enter();
+  await sync(line, pings += 1);
+  assert.deepEqual(typed(), ["text a"]);
+});
 test("a session that is over before its sign comes leaves no sign", async (t) => {
   const fake = await fakeHost(t), { token } = await newDevice(t, fake), line = await dial(t, fake.port);
   line.send(Buffer.concat([jsonFrame({ t: "hello", v: 1, token }), Buffer.from("01000000017b", "hex")]));

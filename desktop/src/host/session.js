@@ -4,7 +4,7 @@ const { EventEmitter } = require("node:events");
 const { Pace, between } = require("./pace");
 const { Trouble } = require("../trouble");
 
-const UNANSWERED = 2, INPUTS = 500, LOCAL_WINS = 1000, TEXT = 1000, TEXTS = 10_000, LINES = 50;
+const UNANSWERED = 2, INPUTS = 500, LOCAL_WINS = 1000, PAUSE = 1000, TEXT = 1000, TEXTS = 10_000, LINES = 50;
 const BUTTONS = ["left", "right", "middle"], INPUT = new Set(["move", "button", "scroll", "key", "text", "clipboard", "get_clipboard", "action"]);
 const isNumber = (value) => typeof value === "number" && !Number.isNaN(value);
 
@@ -27,7 +27,8 @@ const publicScreen = ({ id, name, width, height, main }) => ({ id, name, width, 
  * `source`: screens() -> [{ id, name, width, height, main, bounds: { x, y, width, height } }], all in pixels;
  *           layout() (optional) -> [{ bounds }] of all screens there are, when screens() does not hold them all;
  *           grab({ screen, maxSide, quality, whole }) -> null (nothing changed) or { width, height, whole, parts: [{ x, y, w, h, jpeg }] }; stop()
- * `sink`: move(x, y), button(name, down), scroll(dx, dy), key(code, down) -> false if it has no such key, text(text);
+ * `sink`: move(x, y), button(name, down), scroll(dx, dy), key(code, down) -> false if it has no such key, null if it takes nothing now, text(text) -> false if it takes nothing now;
+ *         slow (optional): false when a text is typed at once
  *         state() (optional) -> { ready, localWins, problem }: `problem` is null or says in words why nothing can be moved or typed;
  *         rest() (optional): stops a text that is still being typed
  * `clipboard`: read(), write(text). `act(name)`: lock or sleep.
@@ -35,7 +36,7 @@ const publicScreen = ({ id, name, width, height, main }) => ({ id, name, width, 
 class Session extends EventEmitter {
   #line; #source; #sink; #clipboard; #act; #locked; #begun = Date.now(); #over = false; #open = false;
   #rights; #view = null; #screen = null; #limit; #pace = new Pace(); #whole = true; #size = ""; #number = 0; #sent = new Map(); #busy = false; #round = 0; #timer = null; #last = 0;
-  #held = new Map(); #told = true; #second = 0; #count = 0; #localUntil = 0; #texts = [];
+  #held = new Map(); #told = true; #second = 0; #count = 0; #localUntil = 0; #texts = []; #lost = null;
 
   constructor({ line, device, hello, source, sink, clipboard, act, locked }) {
     super();
@@ -84,7 +85,7 @@ class Session extends EventEmitter {
     this.#restart();
   }
   /** Somebody at the computer itself moved the mouse or typed. */
-  local() { this.#localUntil = Date.now() + LOCAL_WINS; this.#letGo(); }
+  local() { this.#localUntil = Date.now() + LOCAL_WINS; this.#letGo(); if (this.#lost !== null) this.#lost = this.#localUntil; }
   sendClipboard() { if (this.#open && this.#rights.has("clipboard")) this.#giveClipboard(); }
   end(why) { this.#line.end({ t: "bye", why }); this.#finish(); }
 
@@ -175,13 +176,15 @@ class Session extends EventEmitter {
       return this.#release(held);
     }
     if (now - this.#second >= 1000) { this.#second = now; this.#count = 0; }
-    if (++this.#count > INPUTS) return;
+    const typed = t === "text" || t === "key";
+    if (++this.#count > INPUTS) { if (typed) this.#keyboard(false, now); return; }
     if (t === "clipboard" || t === "get_clipboard") {
       if (!this.#rights.has("clipboard") || this.#locked) return;
       if (t === "get_clipboard") this.#giveClipboard(); else if (typeof message.text === "string") this.#clipboard.write(message.text);
       return;
     }
-    if (!this.#rights.has("control") || this.#locked || now < this.#localUntil) return;
+    if (!this.#rights.has("control") || this.#locked) return;
+    if (typed ? !this.#keyboard(now >= this.#localUntil, now) : now < this.#localUntil) return;
     if (t === "move") this.#move(message);
     else if (t === "button" && message.down === true && BUTTONS.includes(message.button)) {
       this.#move(message);
@@ -191,8 +194,9 @@ class Session extends EventEmitter {
       const [dx, dy] = [message.dx, message.dy].map((lines) => (isNumber(lines) ? between(lines, -LINES, LINES) : 0));
       if (dx || dy) this.#sink.scroll(dx, dy);
     } else if (t === "key" && message.down === true && typeof message.key === "string") {
-      if (this.#sink.key(message.key, true) !== false) this.#held.set(held, () => this.#sink.key(message.key, false));
-    } else if (t === "text" && typeof message.text === "string" && message.text.length <= 2 * TEXT && [...message.text].length <= TEXT) this.#type(message.text, now);
+      const done = this.#sink.key(message.key, true);
+      if (done === null) this.#lost = now; else if (done !== false) this.#held.set(held, () => this.#sink.key(message.key, false));
+    } else if (t === "text") { if (typeof message.text !== "string" || message.text.length > 2 * TEXT || [...message.text].length > TEXT || !this.#type(message.text, now)) this.#lost = now; }
     else if (t === "action" && ["lock", "sleep"].includes(message.action)) { this.#letGo(); this.#act(message.action); }
   }
   #move({ x, y }) {
@@ -204,16 +208,25 @@ class Session extends EventEmitter {
   /** Every key and button is up, and a text that is still being typed stops. */
   #letGo() {
     for (const what of [...this.#held.keys()]) this.#release(what);
+    if (this.#waiting(Date.now())) this.#lost = Date.now();
     this.#texts = [];
     this.#sink.rest?.();
+  }
+  /** How many characters still wait to be typed. */
+  #waiting(now) { this.#texts = this.#texts.filter((one) => one.until > now); return this.#texts.reduce((sum, one) => sum + one.length, 0); }
+  /** Whether a text or a key goes in. After one was lost, all that follows is lost too until the device paused and nothing waits: an Enter would run what is left of a command. */
+  #keyboard(may, now) {
+    if (may && this.#lost !== null && now - this.#lost >= PAUSE && !this.#waiting(now)) this.#lost = null;
+    if (may && this.#lost === null) return true;
+    this.#lost = Math.max(now, this.#lost ?? 0);
+    return false;
   }
   /** At most 10000 characters, as many as the viewer lets its user paste at once, wait to be typed; what goes beyond is ignored whole, like a text that is too long. */
   #type(text, now) {
     const signs = [...text];
-    this.#texts = this.#texts.filter((one) => one.until > now);
-    if (this.#texts.reduce((sum, one) => sum + one.length, signs.length) > TEXTS) return;
-    this.#texts.push({ length: signs.length, until: Math.max(now, this.#texts.at(-1)?.until ?? 0) + typing(signs) });
-    this.#sink.text(text);
+    if (this.#waiting(now) + signs.length > TEXTS || this.#sink.text(text) === false) return false;
+    if (this.#sink.slow !== false) this.#texts.push({ length: signs.length, until: Math.max(now, this.#texts.at(-1)?.until ?? 0) + typing(signs) });
+    return true;
   }
   #giveClipboard() {
     const text = this.#clipboard.read();

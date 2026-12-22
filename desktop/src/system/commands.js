@@ -41,17 +41,18 @@ class Lock extends EventEmitter {
   /** Without an event. */
   forget() { this.#is = null; }
 }
-/** Windows tells. */
+/** Windows tells. But a screen saver looks like a lock when it is asked, and its end is not told: so it is asked again until it says open. */
 class WindowsLock extends Lock {
-  #power;
-  constructor({ powerMonitor }) {
+  #power; #again; #timer = null;
+  constructor({ powerMonitor, again = 5000 }) {
     super();
-    this.#power = powerMonitor;
+    this.#power = powerMonitor; this.#again = again;
     this.#ask();
     powerMonitor.on("lock-screen", () => this.tell(true));
     powerMonitor.on("unlock-screen", () => this.tell(false));
   }
-  async start() { this.#ask(); }
+  async start() { this.stop(); this.#timer = setInterval(() => { if (this.locked()) this.#ask(); }, this.#again); this.#ask(); }
+  stop() { clearInterval(this.#timer); }
   #ask() { const said = this.#power.getSystemIdleState(60); this.tell(said === "locked" ? true : ["active", "idle"].includes(said) ? false : null); }
 }
 /** Linux is asked every two seconds while the host is on. Where the desktop does not set the hint, systemd answers "no", and nothing tells that from an open screen. */

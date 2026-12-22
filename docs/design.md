@@ -21,7 +21,7 @@ Words: the **host** is the computer that is seen; the **viewer** is the device i
 5. Every device has its own rights: `see`, `control`, `clipboard`. New devices get `see` and `control`; `clipboard` is off. The host enforces them, whatever the viewer asks.
 6. Moving the mouse or typing on the host itself always wins: the viewer's input is ignored for 1 second after it (where the system lets the host tell the two apart; otherwise say so).
 7. When a connection ends, for whatever reason, every key and button that is still down is released.
-8. The host keeps a list of the last 200 connections (who, when, how long) and shows it. Keys, text, clipboard and pictures are never written down anywhere.
+8. The host keeps a list of the last 200 connections (who, when, how long) and shows it. Lines that only wake count as one for each device, with their number. Keys, text, clipboard and pictures are never written down anywhere.
 9. No file transfer, no command running, no microphone, no camera, no login on a locked screen in this version.
 
 ## Connection
@@ -90,7 +90,7 @@ The waker speaks this same protocol with the same pairing, answers `welcome` wit
 - `remember` is answered with `{"t":"remembered"}`. `wake` for a MAC the helper does not know gives the error `unauthorized`, more than one a second gives `busy`; the line stays open after both.
 - `why` in `bye` is `off`, `disconnected`, `taken_over` or `removed`. Anything else counts as `disconnected`.
 - `no_screen_permission` after `view` does not end the session; every other error before `welcome` does.
-- KB and MB are 1024-based. "1000 characters" are Unicode code points; longer texts are ignored whole. Where a host types slowly, at most 10000 characters wait; what goes beyond is ignored whole too. Text that waits is dropped when `control` is taken away, on lock, and at the end.
+- KB and MB are 1024-based. "1000 characters" are Unicode code points; longer texts are ignored whole. Where a host types slowly, at most 10000 characters wait; what goes beyond is ignored whole too. After a text or a key was lost for any reason, all text and keys are ignored until the viewer pauses for a second, so that no Enter runs half a command. Text that waits is dropped when `control` is taken away, on lock, and at the end.
 - At most 3 connections of one address wait for `hello` or `pair` at a time.
 - The first five wrong codes give `wrong_code`, then `too_many_tries` until a new code is shown.
 - Screen `width` and `height` are pixels.

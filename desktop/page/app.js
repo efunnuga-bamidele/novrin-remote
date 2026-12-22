@@ -76,7 +76,7 @@ const pages = {
         h("div", { class: "rights", role: "group", "aria-label": `What ${one.name} may do` }, RIGHTS.map(([right, words]) => h("label", null, h("input", { type: "checkbox", class: "switch", role: "switch", "data-device": one.id, value: right, checked: one.rights.includes(right) }), words)))))) : h("p", { class: "card empty" }, "None yet.")),
       host.cards.length > 0 && h("section", { class: "group" }, h("h2", null, "Computers this one can wake"), h("ul", { class: "cards one" }, host.cards.map((one) => h("li", { class: "card row", "data-key": one.mac },
         h("div", null, h("p", { class: "name" }, one.name), h("p", { class: "small" }, one.mac)), chip("forgetCard", "Forget", { "data-id": one.mac }))))),
-      h("section", { class: "group" }, h("h2", null, "Last connections"), host.connections.length ? h("ul", { class: "card lines" }, host.connections.slice(0, 20).map((one) => h("li", { class: "row" }, h("span", null, one.name), h("span", { class: "small" }, `${time(one.from)} · ${howLong(one.seconds)}`)))) : h("p", { class: "card empty" }, "None yet."))];
+      h("section", { class: "group" }, h("h2", null, "Last connections"), host.connections.length ? h("ul", { class: "card lines" }, host.connections.slice(0, 20).map((one) => h("li", { class: "row" }, h("span", null, one.name), h("span", { class: "small" }, `${time(one.from)} · ${one.for === "wake" ? `only to wake a computer${one.times > 1 ? `, ${one.times} times` : ""}` : howLong(one.seconds)}`)))) : h("p", { class: "card empty" }, "None yet."))];
   },
   settings: () => [
     head("Settings"),
