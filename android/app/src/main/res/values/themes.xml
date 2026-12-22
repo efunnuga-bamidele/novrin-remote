@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark only, edge to edge: the window is the backdrop's darkest pink (#210413) with clear
+         system bars; Compose draws everything (ui/look) and NovrinScaffold keeps content inside the
+         insets. -->
+    <style name="Theme.NovrinRemote" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/novrin_window</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+</resources>
