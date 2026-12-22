@@ -52,6 +52,12 @@ public struct Address: Codable, Hashable, Sendable {
         self.host = host
         self.port = port
     }
+    /// A file may hold anything; only a sound address comes out of it.
+    public init(from d: any Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        guard let a = Self(host: try c.decode(String.self, forKey: .host), port: try c.decode(Int.self, forKey: .port)) else { throw Problem.badAddress }
+        self = a
+    }
     /// What people type: `10.66.0.2`, `computer.local:8687`, `[fd00::1]:8687`, `fd00::1`.
     public init?(typed: String) {
         var t = typed.trimmingCharacters(in: .whitespacesAndNewlines)
