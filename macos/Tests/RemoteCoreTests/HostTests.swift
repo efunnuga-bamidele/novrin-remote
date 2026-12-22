@@ -33,6 +33,7 @@ final class FakeInput: InputSink {
 final class Notes: ClipboardSink, Indicator, MagicSender {
     let shown = OSAllocatedUnfairLock<[String]>(initialState: []), willing = OSAllocatedUnfairLock(initialState: true), packets = OSAllocatedUnfairLock<[Data]>(initialState: []), texts = OSAllocatedUnfairLock<[String]>(initialState: [])
     func put(_ text: String) { texts.withLock { $0.append(text) } }
+    func get() -> String? { texts.withLock { $0.last } }
     func show(_ viewer: ConnectedViewer) async -> Bool { shown.withLock { $0.append(viewer.name) }; return willing.withLock { $0 } }
     func hide() async { shown.withLock { $0.append("-") } }
     func send(_ packet: Data) -> Int { packets.withLock { $0.append(packet) }; return 1 }

@@ -40,7 +40,8 @@ public struct CaptureSetup: Sendable, Equatable {
     public let width, height, fps: Int
 }
 
-public enum ScreenChange: Sendable, Equatable { case screens([ScreenInfo]), locked(Bool) }
+/// `stopped`: the pictures ended without `stop`; by the owner, in the menu of the system, or because something went wrong.
+public enum ScreenChange: Sendable, Equatable { case screens([ScreenInfo]), locked(Bool), stopped(byOwner: Bool) }
 
 /// Where pictures come from.
 public protocol ScreenSource: Sendable {
@@ -64,7 +65,11 @@ public protocol InputSink: Sendable {
     var sinceLocalInput: Double { get }
 }
 
-public protocol ClipboardSink: Sendable { func put(_ text: String) }
+public protocol ClipboardSink: Sendable {
+    func put(_ text: String)
+    /// Nil when there is no text.
+    func get() -> String?
+}
 
 /// Shows on this computer who is connected. Without it there is no connection: a session starts only after `show` said true.
 public protocol Indicator: Sendable {

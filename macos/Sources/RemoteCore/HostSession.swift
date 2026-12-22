@@ -10,6 +10,8 @@ actor HostSession {
     private let channel: Channel, screen: any ScreenSource, input: any InputSink, clipboard: any ClipboardSink, timing: Timing
     private let streamer: Streamer, side: Int
     private var rights: Set<Right>, screens: [ScreenInfo], locked: Bool, wish: Streamer.Wish?
+    /// What the viewer asked for last. The screen may be away for a while and come back.
+    private var asked: (id: String?, side: Int, quality: Int, fps: Int)?
     private var over = false, ended: [CheckedContinuation<Void, Never>] = []
     private var keys: Set<String> = [], buttons: Set<MouseButton> = [], place = (x: 0.5, y: 0.5)
     private var second = ContinuousClock.now, inputs = 0
@@ -79,30 +81,41 @@ actor HostSession {
         guard f.fits else { throw Problem.tooLong }
         channel.send(f)
     }
+    private func answerClipboard() {
+        do { try send(clipboard: clipboard.get() ?? "") } catch { channel.send(Message("error", ["code": .text(Refusal.trouble.rawValue), "message": "The text in the clipboard of this computer is too long to send."])) }
+    }
     private func changed(_ c: ScreenChange) async {
         switch c {
         case .screens(let new):
             guard new != screens else { return }
             screens = new
             channel.send(Message("screens", ["screens": .list(new.map(\.json))]))
-            if let w = wish { choose(w.screen.id, side: w.side, quality: w.quality, fps: w.fps) }
+            choose()
         case .locked(let now):
             guard now != locked else { return }
             locked = now
             if now { release() }
             channel.send(Message("state", ["state": now ? "locked" : "open"]))
+        case .stopped(byOwner: true):
+            // not from in here: `end` waits for this to be over
+            Task { await self.end("disconnected") }
+            return
+        case .stopped(byOwner: false):
+            if wish != nil, !(await streamer.restart()) { sayWhyNot() }
+            return
         }
         await apply()
     }
-    private func choose(_ id: String?, side: Int, quality: Int, fps: Int) {
-        guard let i = screens.firstIndex(where: { $0.id == id }) ?? screens.firstIndex(where: \.main) ?? screens.indices.first else { return wish = nil }
-        wish = Streamer.Wish(screen: screens[i], index: i, side: side, quality: quality, fps: fps)
+    private func choose() {
+        guard let a = asked, let i = screens.firstIndex(where: { $0.id == a.id }) ?? screens.firstIndex(where: \.main) ?? screens.indices.first else { return wish = nil }
+        wish = Streamer.Wish(screen: screens[i], index: i, side: a.side, quality: a.quality, fps: a.fps)
     }
+    private func sayWhyNot() { channel.send((screen.mayCapture ? Refusal.trouble : .noScreen).message) }
     private func apply() async {
         guard let wish, rights.contains(.see), !locked, !over else { _ = await streamer.show(nil); return }
         var fine = screen.mayCapture
         if fine { fine = await streamer.show(wish) }
-        if !fine { channel.send(Refusal.noScreen.message) }
+        if !fine { sayWhyNot() }
     }
 
     /// False when the viewer says goodbye.
@@ -112,13 +125,15 @@ actor HostSession {
         case "bye": return false
         case "view":
             func number(_ n: String, _ usual: Int, _ r: ClosedRange<Int>) -> Int { min(max(m[n]?.int ?? usual, r.lowerBound), r.upperBound) }
-            choose(m["screen"]?.text, side: min(side, number("max_side", side, 160...8192)), quality: number("quality", 60, 10...95), fps: number("fps", 15, 1...30))
+            asked = (m["screen"]?.text, min(side, number("max_side", side, 160...8192)), number("quality", 60, 10...95), number("fps", 15, 1...30))
+            choose()
             await apply()
         case "pause":
-            wish = nil
+            (asked, wish) = (nil, nil)
             await apply()
         case "seen": if let n = m["number"]?.int { await streamer.seen(UInt32(clamping: n)) }
         case "clipboard": if rights.contains(.clipboard), let t = m["text"]?.text { clipboard.put(t) }
+        case "get_clipboard": if rights.contains(.clipboard) { answerClipboard() }
         case "wake", "remember": await wake(m, channel)
         case _ where RemoteInput.kinds.contains(m.t): take(m)
         default: break

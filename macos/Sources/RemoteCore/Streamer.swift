@@ -61,10 +61,10 @@ actor Streamer {
     private let send: @Sendable (Frame) -> Void
     private let newest = OSAllocatedUnfairLock<(shot: any Shot, screen: String)?>(initialState: nil)
     private var wish: Wish?, pace = Pace(quality: 60, fps: 15)
-    private var running: CaptureSetup?, settling = false, failed = false
+    private var running: CaptureSetup?, settling = false, settled: [CheckedContinuation<Void, Never>] = [], failed = false
     private var pending: (any Shot)?, last: (any Shot)?, whole = true
     private var number: UInt32 = 0, unanswered: [(number: UInt32, sent: ContinuousClock.Instant)] = []
-    private var sentAt = ContinuousClock.now - .seconds(60), timer: Task<Void, Never>?
+    private var sentAt = ContinuousClock.now - .seconds(60), restarted = ContinuousClock.now - .seconds(60), timer: Task<Void, Never>?
 
     init(_ source: any ScreenSource, send: @escaping @Sendable (Frame) -> Void) { (self.source, self.send) = (source, send) }
 
@@ -88,11 +88,21 @@ actor Streamer {
         pump()
         return !failed
     }
+    /// The source stopped by itself. Tries once more, but not again and again.
+    func restart() async -> Bool {
+        running = nil
+        whole = true
+        failed = seconds(since: restarted) < 5
+        restarted = .now
+        await settle()
+        return !failed
+    }
     /// Starting and stopping take time; one at a time, until what runs is what is wanted now.
+    /// Everybody waits until then: the source must be free when the next session begins.
     private func settle() async {
-        guard !settling else { return }
+        guard !settling else { return await withCheckedContinuation { settled.append($0) } }
         settling = true
-        defer { settling = false }
+        defer { settling = false; settled.forEach { $0.resume() }; settled = [] }
         while running != setup {
             let want = setup
             if let want {
