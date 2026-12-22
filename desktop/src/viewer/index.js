@@ -2,7 +2,7 @@
 "use strict";
 const { EventEmitter } = require("node:events");
 const { pair, reach } = require("./connection");
-const { openStore } = require("./store");
+const { openStore, UNREAD } = require("./store");
 const { Session } = require("./session");
 const { Waking, teach } = require("./waking");
 const { addressOf } = require("../protocol/links");
@@ -32,7 +32,7 @@ class Viewer extends EventEmitter {
 
   /** What the window should say about the list itself, or null. */
   get notice() {
-    return this.#store.damaged ? "The list of your computers was damaged. What could not be read was put aside; pair those computers again."
+    return this.#store.unread ? UNREAD : this.#store.damaged ? "The list of your computers was damaged. What could not be read was put aside; pair those computers again."
       : this.#store.safe ? null : "This system has no safe place for keys, so computers paired now have to be paired again after the next start of the app.";
   }
   /** No token in here. `state`: unknown, ready, asleep, away, forgotten or other; `words` and `detail` say it to people. */

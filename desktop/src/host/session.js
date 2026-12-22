@@ -4,7 +4,7 @@ const { EventEmitter } = require("node:events");
 const { Pace, between } = require("./pace");
 const { Trouble } = require("../trouble");
 
-const UNANSWERED = 2, INPUTS = 500, LOCAL_WINS = 1000, TEXT = 1000, TEXTS = 4000, LINES = 50;
+const UNANSWERED = 2, INPUTS = 500, LOCAL_WINS = 1000, TEXT = 1000, TEXTS = 10_000, LINES = 50;
 const BUTTONS = ["left", "right", "middle"], INPUT = new Set(["move", "button", "scroll", "key", "text", "clipboard", "get_clipboard", "action"]);
 const isNumber = (value) => typeof value === "number" && !Number.isNaN(value);
 
@@ -207,7 +207,7 @@ class Session extends EventEmitter {
     this.#texts = [];
     this.#sink.rest?.();
   }
-  /** At most 4000 characters wait to be typed; what goes beyond is ignored whole, like a text that is too long. */
+  /** At most 10000 characters, as many as the viewer lets its user paste at once, wait to be typed; what goes beyond is ignored whole, like a text that is too long. */
   #type(text, now) {
     const signs = [...text];
     this.#texts = this.#texts.filter((one) => one.until > now);

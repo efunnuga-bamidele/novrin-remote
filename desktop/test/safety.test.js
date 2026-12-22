@@ -87,11 +87,11 @@ test("a long text stops with the right to control, with the lock, before locking
   host.setRights(id, ["see"]);
   assert.deepEqual(did, ["rest", "lock", "rest", "rest", "rest"]);
 });
-test("at most 4000 characters wait to be typed", async (t) => {
+test("at most 10000 characters wait to be typed", async (t) => {
   const fake = await fakeHost(t), { sink, lock } = fake, { token } = await newDevice(t, fake), line = await hello(t, fake, token);
-  for (let i = 0; i < 6; i++) line.send({ t: "text", text: "👋".repeat(1000) });
+  for (let i = 0; i < 12; i++) line.send({ t: "text", text: "👋".repeat(1000) });
   await sync(line, 1);
-  assert.equal(sink.did.length, 4);
+  assert.equal(sink.did.length, 10);
   lock.set(true); // what waited is not typed any more
   lock.set(false);
   line.send({ t: "text", text: "a" });

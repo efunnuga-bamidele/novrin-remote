@@ -90,7 +90,8 @@ The waker speaks this same protocol with the same pairing, answers `welcome` wit
 - `remember` is answered with `{"t":"remembered"}`. `wake` for a MAC the helper does not know gives the error `unauthorized`, more than one a second gives `busy`; the line stays open after both.
 - `why` in `bye` is `off`, `disconnected`, `taken_over` or `removed`. Anything else counts as `disconnected`.
 - `no_screen_permission` after `view` does not end the session; every other error before `welcome` does.
-- KB and MB are 1024-based. "1000 characters" are Unicode code points; longer texts are ignored whole.
+- KB and MB are 1024-based. "1000 characters" are Unicode code points; longer texts are ignored whole. Where a host types slowly, at most 10000 characters wait; what goes beyond is ignored whole too. Text that waits is dropped when `control` is taken away, on lock, and at the end.
+- At most 3 connections of one address wait for `hello` or `pair` at a time.
 - The first five wrong codes give `wrong_code`, then `too_many_tries` until a new code is shown.
 - Screen `width` and `height` are pixels.
 - The viewer may fetch the host's clipboard when its user presses "Get clipboard": `{"t":"get_clipboard"}`, answered with `clipboard` (empty text when there is no text). Only with `clipboard`; otherwise it is ignored.

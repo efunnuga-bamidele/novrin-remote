@@ -14,8 +14,11 @@ const isSafe = (safeStorage, platform = process.platform) => safeStorage.isEncry
 const isComputer = (one) => typeof one?.id === "string" && typeof one.host === "string" && Number.isInteger(one.port) && isFingerprint(one.fingerprint) && isName(one.name) && Array.isArray(one.mac);
 
 const JUDGE_EVERY = 30_000;
+const UNREAD = "The list of your computers cannot be opened now. Another program may be using it, or its folder may be locked. Start Novrin Remote again after that is mended; nothing is lost.";
 function openStore(folder, safeStorage, platform, now = Date.now) {
-  const file = path.join(folder, "computers.json"), was = fs.existsSync(file), saved = readJson(file)?.computers;
+  const file = path.join(folder, "computers.json"), was = fs.existsSync(file);
+  let saved = [], unread = false;
+  try { saved = readJson(file)?.computers; } catch { unread = true; } // the file stays as it is, and nothing is written over it
   const computers = Array.isArray(saved) ? saved.filter(isComputer) : [], damaged = was && computers.length !== saved?.length;
   if (damaged && fs.existsSync(file)) fs.copyFileSync(file, `${file}.broken`);
   const tokens = new Map(), unsaved = new Set(); // `unsaved`: computers whose token is not in the file yet
@@ -36,6 +39,8 @@ function openStore(folder, safeStorage, platform, now = Date.now) {
   const open = ({ secret, ...one }) => ({ ...one, mac: [...one.mac] });
   return {
     damaged,
+    /** The list is there, but cannot be read now. */
+    unread,
     /** Whether every token will still be there after the next start. */
     get safe() { judge(); return safe && unsaved.size === 0; },
     all: () => computers.map(open),
@@ -43,6 +48,7 @@ function openStore(folder, safeStorage, platform, now = Date.now) {
     token(id) { const one = find(id); if (!tokens.has(id)) judge(); return tokens.get(one.id) ?? null; },
     /** The same certificate is the same computer: it keeps its id and the name its user gave it. */
     add({ host, port, fingerprint, name, system, mac, token }) {
+      if (unread) throw new Trouble("files", UNREAD);
       const old = computers.find((one) => one.fingerprint === fingerprint), one = old ?? { id: randomUUID(), name };
       Object.assign(one, { host, port, fingerprint, system, mac: mac.length || !old ? mac : old.mac, secret: null }); // the old token is dead, whatever happens to the new one
       if (!old) computers.push(one);
@@ -58,4 +64,4 @@ function openStore(folder, safeStorage, platform, now = Date.now) {
     remove(id) { computers.splice(computers.indexOf(find(id)), 1); tokens.delete(id); unsaved.delete(id); save(); },
   };
 }
-module.exports = { openStore, isSafe };
+module.exports = { openStore, isSafe, UNREAD };

@@ -121,6 +121,17 @@ test("wrong codes, links, addresses and silence are told in words", async (t) =>
   await assert.rejects(viewer.pair({ address, code: CODE }), { kind: "refused" });
   assert.deepEqual(viewer.computers(), []);
 });
+test("a list that cannot be opened stays as it is, and the app starts all the same", async (t) => {
+  const { fake, viewer, id } = await paired(t), { folder, file } = viewer, good = fs.readFileSync(file, "utf8");
+  fs.chmodSync(file, 0o200);
+  const now = newViewer(t, { folder });
+  assert.match(now.notice, /cannot be opened now/);
+  assert.deepEqual(now.computers(), []);
+  await assert.rejects(now.pair({ link: linkOf(fake) }), { kind: "files" });
+  fs.chmodSync(file, 0o600);
+  assert.equal(fs.readFileSync(file, "utf8"), good);
+  assert.equal(newViewer(t, { folder }).one(id).state, "unknown");
+});
 test("a damaged list, a locked keyring and no keyring", async (t) => {
   const { fake, viewer, id } = await paired(t), { folder, file } = viewer, good = fs.readFileSync(file, "utf8");
   assert.equal(viewer.notice, null);
