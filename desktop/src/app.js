@@ -49,7 +49,7 @@ function start({ hidden = false, parts = null, ask = systemAsk, folder = null } 
 
   function createWindow() {
     win = new BrowserWindow({
-      show: false, width: 1180, height: 800, minWidth: 340, minHeight: 420, title: "Novrin Remote", icon: asset("icon.png"), backgroundColor: "#072a35", autoHideMenuBar: true,
+      show: false, width: 1180, height: 800, minWidth: 340, minHeight: 420, title: "Novrin Remote", icon: asset("icon.png"), backgroundColor: "#35071F", autoHideMenuBar: true,
       webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, webviewTag: false, spellcheck: false, devTools: !app.isPackaged, offscreen: hidden },
     });
     const { webContents } = win;
