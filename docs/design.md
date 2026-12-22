@@ -96,6 +96,7 @@ The waker speaks this same protocol with the same pairing, answers `welcome` wit
 - The viewer may fetch the host's clipboard when its user presses "Get clipboard": `{"t":"get_clipboard"}`, answered with `clipboard` (empty text when there is no text). Only with `clipboard`; otherwise it is ignored.
 - A device that connects again takes the place of its own older session without `take_over`.
 - Letting go of a key or button always gets through, whatever the limits.
+- `welcome` and `state` hold `"input":false` while the device may control but the computer does not let the app (a permission is missing). Without the field it works. `state` is sent again when that changes. The viewer says "This computer does not allow control yet. Allow it there in the settings."
 - Lines that only wake count in the list of connections, not in the visible sign; at most 8 at once.
 
 ## What each system allows
