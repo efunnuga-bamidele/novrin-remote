@@ -399,3 +399,14 @@ test("waking: 90 seconds, and then the truth", async (t) => {
   stopped.on("step", ({ step }) => { if (step === "waiting") stopped.stop(); });
   assert.equal((await stopped.done).reason, "stopped");
 });
+
+test("a computer that does not allow control yet is told in words", async (t) => {
+  const { fake, viewer, id } = await paired(t), words = "This computer does not allow control yet. Allow it there in the settings.";
+  fake.sink.problem = "Not allowed";
+  const { session } = await opened(viewer, id);
+  assert.deepEqual([session.state().words, session.state().can.control, session.state().can.see], [words, false, true]);
+  fake.sink.problem = null;
+  fake.sink.emit("change");
+  await until(() => session.state().can.control);
+  assert.equal(session.state().words, null);
+});

@@ -27,7 +27,7 @@ const sizeOf = (parts) => parts.reduce((sum, { jpeg }) => sum + jpeg.length, 0);
  */
 class Session extends EventEmitter {
   #computer; #token; #side; #times; #welcomed; #status = "connecting"; #reason = null; #words = null; #until = null; #problem = null;
-  #line = null; #stop = new AbortController(); #rights = []; #screens = []; #locked = false; #view = null; #paused = false; #sleeping = false; #asking = false;
+  #line = null; #stop = new AbortController(); #rights = []; #screens = []; #locked = false; #allowed = true; #view = null; #paused = false; #sleeping = false; #asking = false;
   #coming = null; #base = null; #waiting = null; #given = null; #wanted = false; #ids = 0;
   #held = new Map(); #place = null; #moving = null;
 
@@ -44,11 +44,11 @@ class Session extends EventEmitter {
     const { name, id } = this.#computer, open = this.#status === "open", screens = this.#screens;
     const words = this.#status === "connecting" ? `Connecting to ${name}…` : this.#status === "again" ? "Connecting again…"
       : this.#status === "busy" ? `Another device is connected to ${name}. Disconnect it and take over?` : this.#status === "ended" ? this.#words
-        : this.#locked ? `${name} is locked. Its screen can be seen again when somebody unlocks it there.` : !this.#rights.includes("see") ? `${name} does not let this device see its screen.` : this.#problem;
+        : this.#locked ? `${name} is locked. Its screen can be seen again when somebody unlocks it there.` : !this.#rights.includes("see") ? `${name} does not let this device see its screen.` : this.#problem ?? (this.#may("control") && !this.#allowed ? "This computer does not allow control yet. Allow it there in the settings." : null);
     return {
       computer: id, name, status: this.#status, reason: this.#reason, words, until: this.#until, locked: this.#locked, paused: this.#paused, screens: screens.map((one) => ({ ...one })),
       screen: (screens.find((one) => one.id === this.#view?.screen) ?? screens.find((one) => one.main) ?? screens[0])?.id ?? null,
-      can: { see: open && this.#rights.includes("see"), control: this.#may("control"), clipboard: this.#may("clipboard") },
+      can: { see: open && this.#rights.includes("see"), control: this.#may("control") && this.#allowed, clipboard: this.#may("clipboard") },
     };
   }
   /** Starts the picture or changes it: { screen, maxSide, quality, fps }, each as it was when left out. Kept for the next connection. */
@@ -194,10 +194,10 @@ class Session extends EventEmitter {
     else return;
     this.emit("change");
   }
-  #take({ screens, rights, state }) {
+  #take({ screens, rights, state, input }) {
     if (Array.isArray(screens)) this.#screens = screens.filter((one) => typeof one?.id === "string").map(({ id, name, width, height, main }) => ({ id, name: typeof name === "string" ? name : id, width, height, main: main === true }));
     if (Array.isArray(rights)) this.#rights = rights.filter((one) => typeof one === "string");
-    if (state !== undefined) this.#locked = state === "locked";
+    if (state !== undefined) { this.#locked = state === "locked"; this.#allowed = input !== false; }
     if (this.#locked) this.#clear();
     if (!this.#may("control")) this.#held.clear(); // the host let go of them already
   }

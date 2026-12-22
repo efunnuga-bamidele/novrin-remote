@@ -19,7 +19,7 @@ const SYSTEM = { win32: "windows", linux: "linux", darwin: "mac" };
 /**
  * Needed: `folder` for its files, `name` of this computer, `source` and `sink` (see session.js), `clipboard`, `act(name)`, and
  * `sign`: { show({ name, kind, since }), hide() }, the visible sign. If it cannot be shown, nobody gets in.
- * `lock`: { locked(), on("change") }. `knownMacs()`: cards of the computers this one is paired with. The rest is for tests.
+ * `lock`: { locked(), on("change") }, and start() and stop() where it has to be asked for. `knownMacs()`: cards of the computers this one is paired with. The rest is for tests.
  * Events: "change" (something in state() is new), "paired" (device), "trouble" (Error).
  */
 class Host extends EventEmitter {
@@ -34,7 +34,7 @@ class Host extends EventEmitter {
     this.#pairing = createPairing({ fingerprint: this.#identity.fingerprint, now: this.#options.now });
     options.source.on?.("screens", () => this.#session?.screensChanged());
     options.sink.on?.("local", () => this.#session?.local());
-    options.sink.on?.("change", () => this.emit("change"));
+    options.sink.on?.("change", () => { this.#session?.inputChanged(); this.emit("change"); });
     options.lock?.on("change", () => this.#session?.setLocked(options.lock.locked()));
   }
 
@@ -82,13 +82,14 @@ class Host extends EventEmitter {
   #turn(what) { const done = this.#turning.then(what); this.#turning = done.catch(() => {}); return done.finally(() => this.emit("change")); }
   async #open() {
     if (this.#door) return;
-    const { port, bind, limits, times, peerOf, source, sink } = this.#options;
+    const { port, bind, limits, times, peerOf, source, sink, lock } = this.#options;
     const door = createDoor({ identity: this.#identity, limits, times, peerOf, greet: (line) => this.#greet(line) });
     this.#port = await door.listen(port, bind);
     this.#door = door;
     // Where the system asks at the computer (Wayland), it asks now, while the owner is there. A "no" is told to the viewer later.
     source.prepare?.().catch((error) => this.emit("trouble", error));
     sink.start?.();
+    lock?.start?.();
   }
   async #shut() {
     this.#pairing.stop();
@@ -99,6 +100,7 @@ class Host extends EventEmitter {
     await door?.close();
     this.#options.source.close?.();
     this.#options.sink.stop?.();
+    this.#options.lock?.stop?.();
   }
 
   /* ---------------- for the ones who call ---------------- */
@@ -149,13 +151,14 @@ class Host extends EventEmitter {
     Promise.resolve(shown).catch((error) => { session.end("disconnected"); this.emit("trouble", error); });
     sink.start?.();
     line.welcomed();
-    line.send({ t: "welcome", ...this.#self(), rights: [...device.rights], screens: source.screens().map(publicScreen), state: locked ? "locked" : "open" });
+    line.send({ t: "welcome", ...this.#self(), rights: [...device.rights], screens: source.screens().map(publicScreen), ...session.condition() });
     this.emit("change");
   }
   #over(session) {
     if (this.#session !== session) return;
     this.#session = null;
     this.#ended();
+    this.#options.sink.rest?.(); // a long text that is still being typed ends with the session
     this.#options.sign.hide();
     this.emit("change");
   }

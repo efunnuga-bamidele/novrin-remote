@@ -367,3 +367,20 @@ test("wake and remember, beside a session", async (t) => {
   assert.deepEqual([fake.sink.did, fake.source.grabs], [[], []]);
   assert.deepEqual(fake.host.state().connections.map((past) => past.for), ["wake", "session"]);
 });
+
+test("a computer that does not let the app move and type says so, and only to a device that may control", async (t) => {
+  const fake = await fakeHost(t), { id, token } = await newDevice(t, fake), states = (line) => line.got.filter((one) => one.t === "state");
+  const say = (problem) => { fake.sink.problem = problem; fake.sink.emit("change"); };
+  say("Not allowed");
+  const line = await hello(t, fake, token);
+  assert.deepEqual([line.got[0].t, line.got[0].state, line.got[0].input], ["welcome", "open", false]);
+  say("Still not allowed"); // nothing new for the viewer
+  say(null);
+  fake.lock.set(true);
+  say("Not allowed");
+  fake.lock.set(false);
+  fake.host.setRights(id, ["see"]);
+  fake.host.setRights(id, ["see", "control"]);
+  await until(() => states(line).length === 6);
+  assert.deepEqual(states(line), [{ t: "state", state: "open" }, { t: "state", state: "locked" }, { t: "state", state: "locked", input: false }, { t: "state", state: "open", input: false }, { t: "state", state: "open" }, { t: "state", state: "open", input: false }]);
+});

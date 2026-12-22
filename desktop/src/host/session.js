@@ -22,14 +22,16 @@ const publicScreen = ({ id, name, width, height, main }) => ({ id, name, width, 
 
 /**
  * `source`: screens() -> [{ id, name, width, height, main, bounds: { x, y, width, height } }], all in pixels;
+ *           layout() (optional) -> [{ bounds }] of all screens there are, when screens() does not hold them all;
  *           grab({ screen, maxSide, quality, whole }) -> null (nothing changed) or { width, height, whole, parts: [{ x, y, w, h, jpeg }] }; stop()
- * `sink`: move(x, y), button(name, down), scroll(dx, dy), key(code, down) -> false if it has no such key, text(text)
+ * `sink`: move(x, y), button(name, down), scroll(dx, dy), key(code, down) -> false if it has no such key, text(text);
+ *         state() (optional) -> { ready, localWins, problem }: `problem` is null or says in words why nothing can be moved or typed
  * `clipboard`: read(), write(text). `act(name)`: lock or sleep.
  */
 class Session extends EventEmitter {
   #line; #source; #sink; #clipboard; #act; #locked; #begun = Date.now(); #over = false;
   #rights; #view = null; #screen = null; #limit; #pace = new Pace(); #whole = true; #size = ""; #number = 0; #sent = new Map(); #busy = false; #round = 0; #timer = null; #last = 0;
-  #held = new Map(); #second = 0; #count = 0; #localUntil = 0;
+  #held = new Map(); #told = true; #second = 0; #count = 0; #localUntil = 0;
 
   constructor({ line, device, hello, source, sink, clipboard, act, locked }) {
     super();
@@ -49,13 +51,24 @@ class Session extends EventEmitter {
     if (!this.#rights.has("control")) this.#releaseAll();
     this.#restart();
     this.#line.send({ t: "rights", rights: [...rights] });
+    this.inputChanged();
   }
   setLocked(locked) {
     if (this.#over || locked === this.#locked) return;
     this.#locked = locked;
     if (locked) this.#releaseAll();
     this.#restart();
-    this.#line.send({ t: "state", state: locked ? "locked" : "open" });
+    this.#line.send({ t: "state", ...this.condition() });
+  }
+  /** The fields `state` and `input` of `welcome` and `state`. Without `input` the device can control, or may not anyway. */
+  condition() {
+    this.#told = !this.#rights.has("control") || !this.#sink.state?.().problem;
+    return { state: this.#locked ? "locked" : "open", ...(!this.#told && { input: false }) };
+  }
+  /** Perhaps the computer lets the app move and type now, or not any more. */
+  inputChanged() {
+    const told = this.#told, now = this.condition();
+    if (!this.#over && told !== this.#told) this.#line.send({ t: "state", ...now });
   }
   screensChanged() {
     if (this.#over) return;
@@ -178,7 +191,7 @@ class Session extends EventEmitter {
   #move({ x, y }) {
     if (!isNumber(x) || !isNumber(y)) return;
     const all = this.#source.screens(), screen = all.find((one) => one.id === this.#screen) ?? all.find((one) => one.main) ?? all[0];
-    if (screen) this.#sink.move(...onDesktop(all, screen, x, y));
+    if (screen) this.#sink.move(...onDesktop(this.#source.layout?.() ?? all, screen, x, y));
   }
   #release(what) { const up = this.#held.get(what); this.#held.delete(what); up?.(); }
   #releaseAll() { for (const what of [...this.#held.keys()]) this.#release(what); }

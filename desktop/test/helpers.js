@@ -34,7 +34,8 @@ class FakeSource extends EventEmitter {
   stop() { this.stops += 1; }
 }
 class FakeSink extends EventEmitter {
-  did = [];
+  did = []; problem = null;
+  state() { return { ready: !this.problem, localWins: false, problem: this.problem }; }
   move(x, y) { this.did.push(`move ${x} ${y}`); }
   button(name, down) { this.did.push(`${name} ${down ? "down" : "up"}`); }
   scroll(dx, dy) { this.did.push(`scroll ${dx} ${dy}`); }
