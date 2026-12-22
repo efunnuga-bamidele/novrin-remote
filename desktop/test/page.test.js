@@ -123,6 +123,14 @@ test("only wakers are asked to remember a computer, and only one that can be wok
   assert.deepEqual(["d", "o", "n", "gone"].map((id) => wakersFor(id, [nas, desk, old])), [[nas], [], [], []]);
   assert.deepEqual(wakersFor("d", [desk, old]), []);
 });
+test("after pairing it asks about a computer, or about all of them for a new waker, and names every waker", async () => {
+  const { askAfter } = await page("wakers.js"), names = (about) => about && [about.computers, about.wakers].map((all) => all.map((one) => one.id).join(""));
+  const n = { id: "n", system: "waker", canWake: false }, m = { ...n, id: "m" }, d = { id: "d", system: "windows", canWake: true }, e = { ...d, id: "e" }, o = { id: "o", system: "linux", canWake: false };
+  assert.deepEqual(names(askAfter("d", [n, d, e, o])), ["d", "n"]);
+  assert.deepEqual(names(askAfter("m", [n, m, d, e, o], false)), ["de", "nm"]);
+  assert.equal(askAfter("m", [n, m, d], true), null);
+  for (const [id, all] of [["n", [n, o]], ["n", [n]], ["d", [d, e]], ["o", [n, o]], ["gone", [n, d]]]) assert.equal(askAfter(id, all), null);
+});
 test("QR codes: module for module what the encoder of macOS makes, for every version", async () => {
   const { qr } = await page("qr.js"), reference = require("./qr/reference.json"), size = (text) => (qr(text).length - 17) / 4;
   assert.deepEqual(reference.map(({ text }) => size(text)), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);

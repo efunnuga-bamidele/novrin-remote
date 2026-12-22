@@ -1,9 +1,30 @@
 # Novrin Remote for Windows and Linux
 
-See, control and wake your own computers from your other devices. Off until its owner turns it on at the computer itself, only for paired devices, and never without a visible sign. The design is in [../docs/design.md](../docs/design.md). There is no window yet; `src/system/index.js` gives a host the real parts of both systems.
+See, control and wake your own computers from your other devices. Off until its owner turns it on at the computer itself, only for paired devices, and never without a visible sign. The design is in [../docs/design.md](../docs/design.md).
 
-- `npm test`: everything that runs without Electron.
-- `npm run try:engine`: a hidden run inside Electron with a small web page in place of a screen. Nothing of the computer is taken, moved or typed.
+## Use
+
+- **See another computer:** open Novrin Remote there, choose **This computer**, turn it on and choose **Show a code**. Here choose **My computers**, **Add a computer**, and type the address and the code. Then choose **Connect**. While the picture has the mouse and the keyboard, Ctrl+Alt+Shift gives them back.
+- **Let your devices see this computer:** turn it on under **This computer**, show a code, and scan the picture or type the code on the other device. While somebody is connected, a bar on every screen says who, with a button that ends it.
+- **Wake:** works only from inside the home network. When you are elsewhere, another computer at home has to send the signal: one that is on and paired with yours, or the small `waker`. Not every computer can be woken; it often has to be turned on in its settings first.
+- Closing the window does not end the app. Quit it from its icon beside the clock, or in Settings.
+
+The packages are not signed, so Windows warns about an unknown publisher the first time. On Linux make the AppImage executable, and start it. If the system has no FUSE, start it with `--appimage-extract-and-run`.
+
+## Build
+
+Needs Node.js 22 or later.
+
+```bash
+npm install
+npm test
+npm run dist:win
+npm run dist:appimage
+```
+
+The packages are then in `dist`. `npm run dist:linux` makes an rpm too and needs `rpmbuild`; the rpm was never built so far. `npm run icon` draws the icons again.
+
+`npm run try:engine`, `try:app` and `try:page` are hidden runs inside Electron with a small web page in place of a screen. Nothing of the computer is taken, moved or typed.
 
 ## What works where, honestly
 
@@ -21,4 +42,4 @@ See, control and wake your own computers from your other devices. Off until its 
 
 ## Not tried yet
 
-Nothing here ran on a real Windows or Linux computer so far: not the C# text (only checked for its form), not a real `/dev/uinput`, not the capture of a real screen, not the Wayland question, not lock and sleep.
+Nothing here ran on a real Windows or Linux computer so far, and neither package was installed or started there: not the C# text (only checked for its form), not a real `/dev/uinput`, not the capture of a real screen, not the Wayland question, not lock and sleep.

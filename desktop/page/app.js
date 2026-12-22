@@ -4,7 +4,7 @@ import { emblem, sign, sprite } from "./emblems.js";
 import { ask, call, say } from "./talk.js";
 import { RULE } from "./rule.js";
 import { drawQr } from "./qr.js";
-import { wakersFor } from "./wakers.js";
+import { askAfter } from "./wakers.js";
 import * as session from "./session.js";
 
 const $ = (id) => document.getElementById(id);
@@ -44,7 +44,7 @@ function addForm() {
   return h("form", { class: "card stack", id: "add", "data-key": "add" },
     h("p", null, "On the other computer open Novrin Remote, “This computer”, and choose “Show a code”."),
     h("div", { class: "ways", role: "radiogroup", "aria-label": "How to add" }, way("code", "Address and code"), way("link", "Link")),
-    adding === "link" ? field("link", "Link", { placeholder: "novrinremote://pair?…" }) : [field("address", "Address", { placeholder: "192.168.1.20:47600" }), field("code", "Code", { class: "code", maxlength: "11" })],
+    adding === "link" ? field("link", "Link", { placeholder: "novrinremote://pair?…" }) : [field("address", "Address", { placeholder: "192.168.1.20" }), field("code", "Code", { class: "code", maxlength: "11" })],
     row(h("button", { class: "chip strong" }, "Add"), chip("noAdd", "Cancel")));
 }
 const pages = {
@@ -102,17 +102,23 @@ function render() {
 }
 
 const byId = (id) => state.computers.find((one) => one.id === id);
-async function added(id) {
+async function added(id, again) {
   if (!id) return;
   adding = null;
   state = await call("state") ?? state; // the answer to "pair" comes before the event with the new list
   render();
-  const wakers = wakersFor(id, state.computers).map((one) => one.name).join(", ");
-  if (!wakers) return;
-  const { name } = byId(id);
-  if (!await ask({ title: `Let ${wakers} wake ${name}?`, words: `The network address of ${name} is kept there, so ${name} can be woken when you are elsewhere.`, yes: "Allow", no: "No" })) return;
-  const told = await call("remember", id);
-  if (told) say(told.map((one) => one.words).join(" "));
+  const about = askAfter(id, state.computers, again);
+  if (!about) return;
+  const names = (all) => new Intl.ListFormat("en").format(all.map((one) => one.name)), name = names(about.computers), wakers = names(about.wakers), many = about.computers.length > 1;
+  if (!await ask({ title: `Let ${wakers} wake ${name}?`, words: `The network address${many ? "es" : ""} of ${name} ${many ? "are" : "is"} kept there, so ${many ? "they" : "it"} can be woken when you are elsewhere.`, yes: "Allow", no: "No" })) return;
+  const said = new Set();
+  for (const one of about.computers) {
+    const told = await call("remember", one.id);
+    if (!told) return;
+    for (const { words } of told) said.add(words);
+    if (!told.some(({ done }) => done)) break; // nobody is there to be told the next one either
+  }
+  if (said.size) say([...said].join(" "));
 }
 const DO = {
   add: () => { adding = "code"; render(); $("address").focus(); },
@@ -146,7 +152,9 @@ document.addEventListener("submit", async (event) => {
   event.preventDefault();
   const send = event.target.querySelector(".strong");
   send.disabled = true;
-  added(await call("pair", adding === "link" ? { link: $("link").value.trim() } : { address: $("address").value.trim(), code: $("code").value.trim() }));
+  const before = new Set(state.computers.map((one) => one.id));
+  const id = await call("pair", adding === "link" ? { link: $("link").value.trim() } : { address: $("address").value.trim(), code: $("code").value.trim() });
+  added(id, before.has(id));
   send.disabled = false;
 });
 window.addEventListener("session-left", render);
@@ -164,6 +172,7 @@ window.novrinRemote.onEvent((one) => {
   if (one.event === "picture") session.picture(one);
   else if (one.event === "state") { state = one.state; render(); }
   else if (one.event === "wake") wakeStep(one);
+  else if (one.event === "added") added(one.id, one.again);
   else if (one.event === "notice") say(one.words);
 });
 call("state").then((first) => { if (first && !state) { state = first; render(); if (state.computers.length) call("checkAll"); } });

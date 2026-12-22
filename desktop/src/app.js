@@ -132,7 +132,11 @@ function start({ hidden = false, parts = null, ask = systemAsk, folder = null } 
     host = new Host({ folder: path.join(kept, "host"), name, sign, knownMacs: () => viewer.knownMacs(), ...hostParts });
     bridge = createBridge({ host, viewer, start: starter, clipboard: hostParts.clipboard, send, quit: () => app.quit() });
     leave = createQuit({ app, viewer, host });
-    openLink = createLinks({ show, ask: (options) => ask(win, options), pair: (link) => bridge.answer("pair", [{ link }]) });
+    openLink = createLinks({ show, ask: (options) => ask(win, options), pair: async (link) => {
+      const before = new Set(viewer.computers().map((one) => one.id)), answer = await bridge.answer("pair", [{ link }]);
+      if (answer.data) send({ event: "added", id: answer.data, again: before.has(answer.data) });
+      return answer;
+    } });
     if (!hidden) {
       tray = new Tray(nativeImage.createFromPath(asset("tray.png")));
       tray.on("click", () => show());
