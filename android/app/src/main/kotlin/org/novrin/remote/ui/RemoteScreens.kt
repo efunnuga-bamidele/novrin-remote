@@ -83,7 +83,7 @@ fun RemoteScreens(state: RemoteState, actions: RemoteActions, about: About, star
             Box(Modifier.imePadding()) {
                 if (all != null) BoxWithConstraints {
                     val two = hasTwoColumns(maxWidth.value, LocalDensity.current.fontScale)
-                    Scroll(if (two) 1240.dp else 920.dp) {
+                    Scroll(if (two && all.isNotEmpty()) 1240.dp else 920.dp) {
                         News(state, actions, all.isEmpty())
                         if (all.isEmpty()) Intro(state, actions)
                         else {
@@ -116,7 +116,7 @@ internal fun NovrinScaffoldWithTitle(title: String, back: (() -> Unit)? = null, 
 @Composable
 private fun News(state: RemoteState, actions: RemoteActions, hasForm: Boolean) {
     state.trouble?.let { NewsPane("Something on this phone", it, actions.troubleIsRead) }
-    state.paired?.let { NewsPane("Paired with ${it.name}", if (it.system == HostSystem.Waker) "It can wake your other computers now." else "Press Connect to see it.", actions.pairedIsRead) }
+    state.paired?.let { NewsPane("Paired with ${it.name}", if (it.system == HostSystem.Waker) "To let it wake a computer, choose that on the card of the computer." else "Press Connect to see it.", actions.pairedIsRead) }
     val p = state.pairing?.takeIf { !it.fromLink && !hasForm } ?: return
     if (p.isGoing) Pane { Note("Pairing with ${p.label}: asking the computer", Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     else NewsPane("Pairing with ${p.label} did not work", p.problem!!, actions.failureIsRead)

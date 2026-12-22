@@ -1,7 +1,13 @@
 # Novrin Remote for Android
 
-**Not finished.** The app opens and shows only its name. So far there is the project, the look (`ui/look`) and the codes,
-proofs, addresses and links of pairing (`core/Pairing.kt`). What the app will do is in `../docs/design.md`.
+**Not finished.** The app pairs with computers and wakers (address and code, link, or QR code), lists, renames, forgets
+and wakes them. Seeing and controlling a computer is not there yet: `ui/SessionPage.kt` only says so. What the app will
+do is in `../docs/design.md`.
+
+- `core` has no Android in it: messages, codes, addresses. `net`: the line. `data`: what is kept. `model`: waking, the
+  session, and `RemoteModel`, which holds what the screens show and works on without them.
+- A link never pairs by itself: `RemoteModel.ask` only remembers it, and `LinkQuestion` asks.
+- The tests draw every page and question into `app/build/outputs/roborazzi` (phone, large letters, tablet).
 
 ## Build it
 
