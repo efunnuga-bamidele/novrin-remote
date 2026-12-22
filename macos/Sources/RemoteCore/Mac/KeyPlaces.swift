@@ -31,3 +31,17 @@ enum KeyPlaces {
         }
     }
 }
+
+/// From the keys of this Mac to the names that travel.
+public enum KeyNames {
+    /// Where two names share a place, the one that a Mac keyboard has there. Fn stays here: it already turns other keys into what they send.
+    private static let names = Dictionary(uniqueKeysWithValues: KeyPlaces.all.filter { !["Help", "PrintScreen", "ScrollLock", "Pause", "Fn"].contains($0.key) }.map { ($1, $0) })
+    public static func name(_ code: UInt16) -> String? { names[code] }
+    /// Whether this modifier went down, by the flags of its event. Nil when the key is none.
+    public static func isDown(_ code: UInt16, flags: UInt) -> Bool? {
+        guard let m = KeyPlaces.modifiers[code]?.rawValue else { return nil }
+        // Which of the two it is; some made-up keyboards do not say
+        let sides: UInt64 = 0x207F, now = UInt64(flags)
+        return now & sides == 0 ? now & m != 0 : now & m & sides != 0
+    }
+}

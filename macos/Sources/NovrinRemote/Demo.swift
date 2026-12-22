@@ -1,11 +1,13 @@
 #if DEBUG
+import CoreGraphics
 import Foundation
 import NovrinKit
 import RemoteCore
 
 /// `NOVRIN_DEMO=1` shows examples, without a network, a Keychain or a real screen.
 /// `NOVRIN_DEMO_STATE`: current (default), empty, connected, code, off, permissions, trouble, wake, session.
-/// `NOVRIN_DEMO_ASK` opens a question: link, badlink, another, rename, move, forget, remember, device, target.
+/// `NOVRIN_DEMO_ASK` opens a question: link, badlink, another, rename, move, forget, remember, device, target, lock, sleep.
+/// `NOVRIN_DEMO_SESSION`, with the state session: open (default), live, real, viewonly, notice, locked, looking, connecting, again, busy, ended, broke.
 @MainActor enum Demo {
     static let folder = AppFolder(url: .temporaryDirectory.appendingPathComponent("novrin-remote-demo-\(UUID().uuidString)"))
     static let viewer = ConnectedViewer(deviceID: "b", name: "My phone", kind: "android", since: .now.addingTimeInterval(-720))
@@ -30,7 +32,7 @@ import RemoteCore
         let l = n.computers.list
         n.pretend(Dictionary(uniqueKeysWithValues: zip(l.map(\.id), [.ready, .away(.notReached), .away(.localNetworkRefused), .ready])))
         if state == "wake", l.count > 1 { n.wake(l[1].id) }
-        if state == "session" { n.connect(l[0].id) }
+        if state == "session" { n.connect(l[0].id); if let m = n.live { session(m) } }
         guard let what = ProcessInfo.processInfo.environment["NOVRIN_DEMO_ASK"], l.count > 3 else { return }
         switch what {
         case "link": n.open(URL(string: "novrinremote://pair?h=192.168.1.10&p=8687&f=\(String(repeating: "a", count: 64))&c=ABCDEFGHJK")!)
@@ -41,9 +43,45 @@ import RemoteCore
         case "forget": n.ask(.forget(l[0].id, name: l[0].name))
         case "remember": n.ask(.remember(l[1].id, name: l[1].name, on: l[3].id, waker: l[3].name))
         case "device": n.ask(.removeDevice(s.devices[0]))
+        case "lock": n.ask(.lock(name: l[0].name))
+        case "sleep": n.ask(.sleep(name: l[0].name))
         case "target": n.ask(.removeTarget(s.wakeTargets[0]))
         default: print("BAD  no such question: \(what)")
         }
+    }
+    private static func session(_ m: SessionModel) {
+        let what = ProcessInfo.processInfo.environment["NOVRIN_DEMO_SESSION"] ?? "open", s = m.session
+        let screens = [ScreenInfo(id: "1", name: "Left screen", width: 2560, height: 1440, main: true), ScreenInfo(id: "2", name: "Right screen", width: 1920, height: 1080, main: false)]
+        m.isExample = true
+        if !["connecting", "looking", "ended"].contains(what) { m.show(desktop()) }
+        switch what {
+        case "live": (m.hasFocus, m.windowIsKey) = (true, true)
+        case "real": m.isFitted = false
+        case "viewonly": m.viewOnly = true
+        default: break
+        }
+        switch what {
+        case "connecting": s.pretend(.connecting)
+        case "again": s.pretend(.again)
+        case "busy": s.pretend(.busy)
+        case "ended": s.pretend(.ended(Problem.notReached.text))
+        case "broke": s.pretend(.ended("The line to Desk broke and did not come back. Is it still on, and in reach?"))
+        case "locked": s.pretend(.open, screens: screens, locked: true)
+        case "looking": s.pretend(.open, screens: screens, rights: [.see], noPictures: .noScreenPermission)
+        default: s.pretend(.open, screens: screens, notice: what == "notice" ? "There is no text in the clipboard of Desk." : nil)
+        }
+        if ["ended", "broke"].contains(what) { m.mayWake = true }
+    }
+    /// Something like a desktop: a bar below, a window at the upper left.
+    private static func desktop() -> CGImage {
+        let c = CGContext(data: nil, width: 2560, height: 1440, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        func box(_ x: Int, _ top: Int, _ w: Int, _ h: Int, _ r: Double, _ g: Double, _ b: Double) { c.setFillColor(CGColor(red: r, green: g, blue: b, alpha: 1)); c.fill(CGRect(x: x, y: 1440 - top - h, width: w, height: h)) }
+        box(0, 0, 2560, 1440, 0.16, 0.42, 0.62)
+        box(0, 1380, 2560, 60, 0.08, 0.1, 0.14)
+        box(160, 120, 1300, 860, 0.95, 0.95, 0.96)
+        box(160, 120, 1300, 56, 0.8, 0.82, 0.85)
+        for i in 0..<14 { box(220, 230 + i * 50, 700 + (i * 173) % 460, 18, 0.35, 0.37, 0.42) }
+        return c.makeImage()!
     }
     private static func fill(_ s: inout RemoteHost.Status) throws {
         func read<T: Decodable>(_ json: String) throws -> T { try JSONStore<Int>.decoder.decode(T.self, from: Data(json.utf8)) }

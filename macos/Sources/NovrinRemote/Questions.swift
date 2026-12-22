@@ -100,6 +100,12 @@ struct QuestionView: View {
         case .removeTarget(let t):
             head("Stop waking \(t.name)?", "This Mac no longer sends the wake signal to \(t.name) for your devices.")
             buttons("Remove") { await navigation.remove(t) }
+        case .lock(let name):
+            head("Lock \(name)?", "This version cannot unlock it. Somebody has to type the password there.")
+            buttons("Lock") { navigation.act(.lock) }
+        case .sleep(let name):
+            head("Put \(name) to sleep?", "The connection ends. Wake it from the list; that does not work with every computer.")
+            buttons("Sleep") { navigation.act(.sleep) }
         }
     }
     @ViewBuilder private func head(_ title: String, _ text: String) -> some View {

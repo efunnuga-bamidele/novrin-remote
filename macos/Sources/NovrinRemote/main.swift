@@ -62,7 +62,14 @@ import RemoteCore
         return .terminateLater
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool { showWindow(); return false }
-    func windowWillClose(_ notification: Notification) { NSApp.setActivationPolicy(.accessory) }
+    func windowWillClose(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        Task { await navigation.closeSession() }
+    }
+    func windowDidBecomeKey(_ notification: Notification) { navigation.windowIsKey = true }
+    func windowDidResignKey(_ notification: Notification) { navigation.windowIsKey = false }
+    /// Also when it is minimised, hidden or covered by others.
+    func windowDidChangeOcclusionState(_ notification: Notification) { if !navigation.isExample { navigation.windowIsSeen = window.occlusionState.contains(.visible) } }
 
     var panel: PanelView { PanelView(host: navigation.host) { [unowned self] in menuBar?.close(); showWindow() } }
 

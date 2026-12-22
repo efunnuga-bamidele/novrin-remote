@@ -15,6 +15,8 @@ import RemoteCore
         case remember(UUID, name: String, on: UUID, waker: String)
         case removeDevice(Device)
         case removeTarget(WakeTarget)
+        /// At the computer whose picture is shown.
+        case lock(name: String), sleep(name: String)
     }
     enum Reach: Equatable { case looking, ready, away(Problem) }
 
@@ -28,7 +30,12 @@ import RemoteCore
     private(set) var waking: [UUID: Waking] = [:]
     /// The computer whose picture fills the window.
     private(set) var session: UUID?
-    /// Set by the session page: ends the session. It is waited for before the app quits.
+    private(set) var live: SessionModel?
+    @ObservationIgnored private var closing: Task<Void, Never>?
+    /// The delegate of the window says so.
+    var windowIsKey = false { didSet { live?.windowIsKey = windowIsKey } }
+    var windowIsSeen = true { didSet { live?.windowIsSeen = windowIsSeen } }
+    /// Ends the session. It is waited for before the app quits.
     @ObservationIgnored var endSession: (() async -> Void)?
     let computers: Computers
     let host: HostModel
@@ -60,11 +67,28 @@ import RemoteCore
     }
     func pretend(_ r: [UUID: Reach]) { (reach, isExample) = (r, true) }
 
-    func connect(_ id: UUID) { if session == nil { session = id } }
-    func closeSession() async {
-        await endSession?()
-        (endSession, session) = (nil, nil)
+    /// The page starts it when it is there.
+    func connect(_ id: UUID) {
+        guard session == nil else { return }
+        let m = SessionModel(computers, id, clipboard: isPretend ? PretendClipboard() : MacClipboard())
+        (m.windowIsKey, m.windowIsSeen) = (windowIsKey, windowIsSeen)
+        (session, live, endSession) = (id, m, { await m.close() })
     }
+    func closeSession() async {
+        if let closing { return await closing.value }
+        guard session != nil else { return }
+        switch question { case .lock, .sleep: close(); default: break }
+        let t = Task {
+            await endSession?()
+            (endSession, session, live, closing) = (nil, nil, nil, nil)
+        }
+        closing = t
+        await t.value
+    }
+    /// Back to the list, where the steps of waking are shown.
+    func wakeInstead(_ id: UUID) async { await closeSession(); section = "computers"; wake(id) }
+    func pairInstead(_ id: UUID) async { let a = computers[id]?.address.label ?? ""; await closeSession(); ask(.pairAnother(address: a)) }
+    func act(_ i: RemoteInput) { live?.act(i); close() }
     func wake(_ id: UUID) {
         let w = isPretend ? Waking(computers, id, sender: PretendSender()) : Waking(computers, id)
         waking[id]?.stop()

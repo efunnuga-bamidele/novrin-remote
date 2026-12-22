@@ -9,6 +9,8 @@ public struct ViewWish: Sendable, Equatable {
     /// `side`: the longest one, in pixels. `quality`: 10 to 95. `fps`: 1 to 30.
     public var side, quality, fps: Int
     public init(screen: String? = nil, side: Int = 2560, quality: Int = 60, fps: Int = 15) { (self.screen, self.side, self.quality, self.fps) = (screen, side, quality, fps) }
+    /// For the real size: no screen is made smaller for it.
+    public static let wholeSide = Canvas.mostSide
     var message: Message { Message("view", (screen.map { [("screen", .text($0))] } ?? []) + [("max_side", .int(side)), ("quality", .int(quality)), ("fps", .int(fps))]) }
 }
 
@@ -273,4 +275,11 @@ public struct ViewWish: Sendable, Equatable {
         guard let line, rights.contains(.clipboard) else { throw Problem.notAllowed }
         line.channel.send(Message("get_clipboard"))
     }
+
+    #if DEBUG
+    /// For examples: no line, only what a window would see.
+    public func pretend(_ state: State, screens: [ScreenInfo] = [], rights: Set<Right> = Set(Right.allCases), locked: Bool = false, noPictures: Problem? = nil, notice: String? = nil) {
+        (self.state, self.screens, self.rights, self.locked, self.noPictures, self.notice) = (state, screens, rights, locked, noPictures, notice)
+    }
+    #endif
 }

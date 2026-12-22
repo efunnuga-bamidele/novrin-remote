@@ -18,8 +18,8 @@ struct RootView: View {
     var body: some View {
         ZStack {
             Group {
-                if let id = navigation.session {
-                    SessionPage(computers: navigation.computers, id: id, navigation: navigation).id(id)
+                if let m = navigation.live {
+                    SessionPage(model: m, navigation: navigation).id(m.id)
                 } else {
                     Shell(sections, current: $navigation.section) { id in
                         VStack(spacing: 10) {
@@ -43,23 +43,6 @@ struct RootView: View {
         if let p = host.problem { Banner(symbol: "exclamationmark.triangle.fill", title: p) { Button("Dismiss") { host.problem = nil } } }
         if let n = host.news { Banner(symbol: "info.circle.fill", title: n) { Button("Dismiss") { host.news = nil } } }
         if let m = navigation.message { Banner(symbol: "info.circle.fill", title: m) { Button("Dismiss") { navigation.message = nil } } }
-    }
-}
-
-/// A place holder: the picture page comes here. It sets `navigation.endSession` while its session runs.
-struct SessionPage: View {
-    let computers: Computers
-    let id: UUID
-    let navigation: Navigation
-    var body: some View {
-        ZStack {
-            Backdrop(.pink).ignoresSafeArea()
-            VStack(spacing: 16) {
-                PageHead(computers[id]?.name ?? "The computer", note: "The picture of this computer is not part of this version yet.")
-                Button("Disconnect") { Task { await navigation.closeSession() } }.buttonStyle(.chip).keyboardShortcut(.cancelAction)
-            }
-        }
-        .foregroundStyle(.white).environment(\.palette, .pink).environment(\.colorScheme, .dark)
     }
 }
 
