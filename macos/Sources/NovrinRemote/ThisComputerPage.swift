@@ -37,7 +37,7 @@ struct ThisComputerPage: View {
                 }
             }
             permissions
-            if s.isOn, s.port != nil { pairing(s.code) }
+            if s.isOn, s.port != nil { pairing(s.viewer == nil ? s.code : nil) }
             Pane(title: "Devices") {
                 if s.devices.isEmpty { Note("No device is paired with this Mac yet.") }
                 ForEach(s.devices) { d in device(d) }

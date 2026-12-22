@@ -274,8 +274,9 @@ import RemoteCore
         say("it can neither show a code nor turn anything off", own.status.isOn && own.status.code == nil && own.status.viewer != nil)
         NSApp.sendEvent(key(56, .flagsChanged, w))
         own.newCode()
-        await expect("somebody here can") { own.status.code != nil }
-        own.cancelCode()
+        if let d = own.status.devices.first(where: { $0.name == "Second" }) { own.set(.clipboard, true, for: d); own.set(.control, false, for: d) }
+        await expect("somebody here can allow less") { own.status.devices.first { $0.name == "Second" }?.rights == [.see] }
+        say("but no code and nothing more while it is connected", own.status.code == nil && own.notice?.contains("Disconnect first") == true)
         await newSecond()
         live.session.connect()
         await expect("and this Mac is connected there") { live.mayAct }

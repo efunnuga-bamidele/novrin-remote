@@ -88,10 +88,10 @@ private final class Recorder: NSObject, Capture, SCStreamOutput, SCStreamDelegat
         let s = SCStream(filter: SCContentFilter(display: d, excludingWindows: []), configuration: configuration(setup.fps), delegate: self)
         try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: DispatchQueue(label: "org.novrin.remote.screen"))
         stream = s
-        try await s.startCapture()
+        do { try await s.startCapture() } catch { stream = nil; throw error }
     }
     func change(fps: Int) async throws { try await stream?.updateConfiguration(configuration(fps)) }
-    func stop() async { try? await stream?.stopCapture() }
+    func stop() async { let s = stream; stream = nil; try? await s?.stopCapture() }
     func stream(_ stream: SCStream, didOutputSampleBuffer b: CMSampleBuffer, of type: SCStreamOutputType) {
         let info = (CMSampleBufferGetSampleAttachmentsArray(b, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first
         guard type == .screen, let s = (info?[.status] as? Int).flatMap(SCFrameStatus.init), s == .complete || s == .started, let p = b.imageBuffer else { return }

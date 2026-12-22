@@ -75,6 +75,7 @@ import RemoteCore
         if status.code != nil, s.code == nil, let new = s.devices.first(where: { d in !status.devices.contains { $0.id == d.id } }) { news = "\(new.name) is paired with this Mac now. It may see and control it; you can change that below." }
         if s.viewer == nil { (notice, wasTold) = (nil, false) }
         status = s
+        if s.viewer != nil, s.code != nil { cancelCode() }
     }
     /// Refused was a click, a key or a change that came from the connected device.
     private func refuse() {
@@ -87,6 +88,12 @@ import RemoteCore
         refuse()
         return false
     }
+    /// A connected device sees this window. So no code is shown in it then, and nothing more is allowed, whoever clicks.
+    private func isAlone(_ what: String) -> Bool {
+        guard let v = status.viewer else { return true }
+        notice = "\(v.name) is connected and sees this window too. Press Disconnect first, then \(what)."
+        return false
+    }
     struct OnlyHere: LocalizedError { var errorDescription: String? { "While a device is connected, this needs the mouse and keyboard of this Mac." } }
     /// For examples.
     func pretend(_ s: RemoteHost.Status, noticesLocalInput: Bool = true) { (status, self.noticesLocalInput) = (s, noticesLocalInput) }
@@ -95,9 +102,9 @@ import RemoteCore
     func stop() async { changes?.stop(); await host?.stop() }
     func disconnect() async { await host?.disconnect() }
     func turn(on: Bool) { if mayChange { doing { if on { try await $0.turnOn() } else { try await $0.turnOff() } } } }
-    func newCode() { if mayChange { doing { _ = try await $0.newCode() } } }
+    func newCode() { if mayChange, isAlone("show a code") { doing { _ = try await $0.newCode() } } }
     func cancelCode() { doing { await $0.cancelCode() } }
-    func set(_ right: Right, _ on: Bool, for d: Device) { if mayChange { doing { try await $0.set(on ? d.rights.union([right]) : d.rights.subtracting([right]), for: d.id) } } }
+    func set(_ right: Right, _ on: Bool, for d: Device) { if mayChange, !on || isAlone("allow more") { doing { try await $0.set(on ? d.rights.union([right]) : d.rights.subtracting([right]), for: d.id) } } }
     func remove(_ d: Device) async throws { guard mayChange else { throw OnlyHere() }; try await host?.remove(d.id) }
     func remove(_ t: WakeTarget) async throws { guard mayChange else { throw OnlyHere() }; try await host?.removeTarget(t.mac) }
     private func doing(_ work: @escaping (RemoteHost) async throws -> Void) {
