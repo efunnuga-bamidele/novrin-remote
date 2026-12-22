@@ -9,8 +9,8 @@ final class Relay: Sendable {
     let port: Int
     private let cutNow = OSAllocatedUnfairLock(initialState: false)
     init(to host: Int) throws {
-        func here(_ p: Int) -> sockaddr_in { var a = sockaddr_in(); a.sin_family = sa_family_t(AF_INET); a.sin_port = in_port_t(p).bigEndian; a.sin_addr.s_addr = inet_addr("127.0.0.1"); return a }
-        func with(_ a: inout sockaddr_in, _ f: (UnsafeMutablePointer<sockaddr>) -> Int32) -> Int32 { withUnsafeMutablePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1, f) } }
+        @Sendable func here(_ p: Int) -> sockaddr_in { var a = sockaddr_in(); a.sin_family = sa_family_t(AF_INET); a.sin_port = in_port_t(p).bigEndian; a.sin_addr.s_addr = inet_addr("127.0.0.1"); return a }
+        @Sendable func with(_ a: inout sockaddr_in, _ f: (UnsafeMutablePointer<sockaddr>) -> Int32) -> Int32 { withUnsafeMutablePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1, f) } }
         let l = socket(AF_INET, SOCK_STREAM, 0), size = socklen_t(MemoryLayout<sockaddr_in>.size)
         var a = here(0), n = size
         try #require(with(&a) { bind(l, $0, size) } == 0 && listen(l, 1) == 0 && with(&a) { getsockname(l, $0, &n) } == 0)
