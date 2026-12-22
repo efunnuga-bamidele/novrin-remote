@@ -72,9 +72,10 @@ struct PanelView: View {
                 HStack {
                     Note("Since \(v.since.formatted(date: .omitted, time: .shortened))")
                     Spacer()
-                    Button("Disconnect") { Task { await host.disconnect() } }.buttonStyle(.chip)
+                    Button("Disconnect") { Task { await host.disconnect() } }.buttonStyle(.chip).background(DisconnectPlace())
                 }
             }
+            if let n = host.notice { Note(n) }
             if let p = host.problem { Trouble(text: p) }
             Toggle("Let my devices see this Mac", isOn: Binding { host.status.isOn } set: { host.turn(on: $0) }).toggleStyle(.switch).font(.system(size: 13))
             Divider()

@@ -44,6 +44,7 @@ import RemoteCore
 
     init(_ computers: Computers, _ host: HostModel, isPretend: Bool) {
         (self.computers, self.host, self.isPretend) = (computers, host, isPretend)
+        if host.damage != nil { section = "this" }
         #if DEBUG
         section = ProcessInfo.processInfo.environment["NOVRIN_SECTION"] ?? section
         #endif

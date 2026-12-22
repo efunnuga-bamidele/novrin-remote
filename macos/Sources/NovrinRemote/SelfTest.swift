@@ -261,6 +261,21 @@ import RemoteCore
         let here = try await second.pair(try need("the link", own.status.code?.links.first)), guest = ViewerSession(second, here.id, clipboard: PretendClipboard())
         guest.connect()
         await expect("somebody is connected here") { guest.state == .open && own.status.viewer?.name == "Second" }
+
+        // What it does with this app itself. The events are given to the app, not to macOS
+        say("the app looks at every event first", (NSApp as? RemoteApp)?.hands === own.hands)
+        let remote = try need("an event", CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true))
+        remote.setIntegerValueField(.eventSourceUserData, value: RemoteHands.mark)
+        NSApp.sendEvent(try need("a key of the device", NSEvent(cgEvent: remote)))
+        say("its key is dropped, and the window says why", own.notice != nil)
+        own.newCode()
+        own.turn(on: false)
+        await rest(0.3)
+        say("it can neither show a code nor turn anything off", own.status.isOn && own.status.code == nil && own.status.viewer != nil)
+        NSApp.sendEvent(key(56, .flagsChanged, w))
+        own.newCode()
+        await expect("somebody here can") { own.status.code != nil }
+        own.cancelCode()
         await newSecond()
         live.session.connect()
         await expect("and this Mac is connected there") { live.mayAct }
