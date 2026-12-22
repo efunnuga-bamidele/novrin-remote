@@ -7,6 +7,7 @@ import os
 public struct Timing: Sendable {
     var beforeWelcome = 10.0, ping = 5.0, dead = 15.0, codeLives = 600.0, localWins = 1.0
     var connect = 8.0, reconnect = 60.0, again = 0.5, wake = 90.0, wakePause = 1.0, look = 1.0
+    var moves = 0.008, mend = 1.0, helper = 5.0
     public init() {}
 }
 
