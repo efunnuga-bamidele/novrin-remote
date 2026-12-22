@@ -3,9 +3,9 @@
 const { EventEmitter } = require("node:events");
 const path = require("node:path");
 const { Trouble } = require("../trouble");
+const { isWayland } = require("./wayland");
 
 const PATIENCE = 4000, CALM = 200, SHARED = "shared", CLOSE = 3;
-const isWayland = (env = process.env) => process.platform === "linux" && (env.XDG_SESSION_TYPE === "wayland" || Boolean(env.WAYLAND_DISPLAY));
 
 /**
  * `electron`: the module. `wayland`: the system itself asks at the computer which screen may be seen; the answer holds until close().
@@ -153,4 +153,4 @@ class ScreenSource extends EventEmitter {
     return sources.find((one) => one.display_id === id) ?? (sources.length === all.length ? sources[all.findIndex((one) => String(one.id) === id)] : undefined);
   }
 }
-module.exports = { ScreenSource, isWayland };
+module.exports = { ScreenSource };

@@ -63,6 +63,7 @@ const pages = {
         h("label", { for: "on" }, "Let my devices see this computer", h("span", { class: "small" }, host.on ? `On. Address: ${host.addresses.map((one) => `${one}:${host.port}`).join(", ") || "no network"}` : "Off. Nobody can connect.")),
         h("input", { type: "checkbox", class: "switch", role: "switch", id: "on", checked: host.on })))),
       host.on && host.input?.problem && banner(host.input.problem, linux && h("p", { class: "small" }, "With the AppImage, run this once in a terminal and start Novrin Remote again:"), linux && h("code", { class: "copy" }, RULE)),
+      host.lockUnknown && banner("This computer cannot tell whether it is locked. To be safe it counts as locked, so your devices see nothing. On Linux this needs a desktop that is signed in through systemd (loginctl)."),
       connected && h("section", { class: "group" }, h("h2", null, "Connected now"), h("div", { class: "card row" },
         h("div", null, h("p", { class: "name" }, connected.name), h("p", { class: "small" }, `since ${time(connected.since)}`)),
         row(host.devices.find((one) => one.id === connected.id)?.rights.includes("clipboard") && chip("giveClipboard", "Send my clipboard there"), chip("disconnect", "Disconnect", { class: "chip strong" })))),

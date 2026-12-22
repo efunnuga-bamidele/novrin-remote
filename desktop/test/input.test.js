@@ -86,6 +86,50 @@ test("the whole way to the Linux helper; what is down is let go when its line cl
   assert.deepEqual(events(folder, "pointer"), ["3 0 5", "3 1 6", "1 273 1", "2 12 -40", "2 11 -120", "2 8 -1", "1 273 0"]);
 });
 
+const COMMAND = "rm -r /home/me/old things";
+test("a text that is cut off gets no Enter, no click and no other key any more", async (t) => {
+  const { folder, command } = python(t), sink = new HelperSink({ platform: "linux", command: command("slow") }), typed = () => events(folder, "keyboard");
+  t.after(() => sink.stop());
+  sink.start();
+  await until(() => sink.state().ready, "ready");
+  sink.key("ControlRight", true);
+  sink.text(COMMAND);
+  sink.key("Enter", true); sink.key("Enter", false); sink.text("\n"); sink.move(5, 6); sink.button("left", true); sink.scroll(0, 3);
+  await until(() => typed().length > 8, "the text has begun");
+  sink.stop();
+  await until(() => typed().at(-1) === "1 97 0", "what was held is let go");
+  await wait(200);
+  assert.ok(typed().length < 2 * COMMAND.length, "it stopped in the middle");
+  assert.equal(typed().at(-1), "1 97 0");
+  assert.ok(!typed().includes("1 28 1"), "no Enter");
+  assert.deepEqual(events(folder, "pointer"), []);
+});
+
+test("little waits in the Linux helper, so the limit holds; rest() stops all of it at once", async (t) => {
+  const { folder, command } = python(t), sink = new HelperSink({ platform: "linux", command: command("slow") }), typed = () => events(folder, "keyboard");
+  t.after(() => sink.stop());
+  sink.start();
+  await until(() => sink.state().ready, "ready");
+  sink.key("ControlRight", true);
+  for (let i = 0; i < 40; i++) { sink.text("a".repeat(10000)); await wait(5); } // 2 MB of lines
+  await wait(300);
+  assert.equal(sink.key("Enter", true), false, "full");
+  assert.equal(sink.key("ControlLeft", false), true, "letting go always goes in");
+  sink.rest();
+  await until(() => typed().at(-1) === "1 97 0", "what was held is let go", 1000);
+  const { length } = typed();
+  await until(() => sink.state().ready, "ready again");
+  await wait(200);
+  assert.equal(typed().length, length, "nothing of the old text");
+  assert.equal(sink.key("KeyB", true), true);
+  await until(() => typed().at(-1) === "1 48 1", "it works again");
+});
+
+test("what the keyboard layout was read from is given back", (t) => {
+  const [file, args] = python(t).command("layout"), { stdout, stderr } = spawnSync(file, args, { encoding: "utf8" });
+  assert.deepEqual([stderr, JSON.parse(stdout)], ["", [7, 5]]);
+});
+
 test("a helper that cannot work says why; one that dies comes back", async (t) => {
   const node = (code) => [process.execPath, ["-e", code]], start = (platform, command) => { const sink = new HelperSink({ platform, command }); t.after(() => sink.stop()); sink.start(); return sink; };
   const denied = start("linux", node("console.log('denied')")), missing = start("win32", ["/nowhere/powershell.exe", []]), failed = start("win32", node("process.exit(3)"));
@@ -111,6 +155,21 @@ test("the text for Windows: C# 5, balanced, ASCII, warnings ignored; fixed comma
   const open = [];
   for (const sign of bare.replace(/[^(){}[\]]/g, "")) if ("({[".includes(sign)) open.push(sign); else assert.equal(open.pop() + sign, { ")": "()", "}": "{}", "]": "[]" }[sign]);
   assert.deepEqual(open, []);
+  assert.match(bare, /while \(\(line = Next\(\)\) != null\) \{ lock \(Gate\) \{ if \(!over\) Do\(line\); \} \}/); // after the end nothing that waits is done
+  assert.doesNotMatch(bare, /ReadLine/);
+  // Windows may refuse input. So its answer is looked at, what is down stays on the list until it was let go, and that is tried again.
+  const body = (name) => { const all = bare.split(new RegExp(`static \\w+ ${name}\\(`)); assert.equal(all.length, 2, name); return all[1].split(/\n {8}\}/)[0]; };
+  assert.equal(bare.match(/\bSendInput\(/g).length, 2, "its declaration and one use");
+  assert.match(body("Send"), /uint count = SendInput\([^]*if \(count > 0\)\s*\{\s*own = [^}]*\}\s*return count == packets\.Length;/);
+  assert.equal(bare.match(/\.Remove\(/g).length, 1);
+  assert.match(body("Change"), /bool done = Send\(packet\);\s*if \(!done\) \{ if \(!down\) list\[what\] = true; \}\s*else if \(down\) list\[what\] = false;\s*else list\.Remove\(what\);/);
+  assert.match(body("Button"), /return Change\(Pressed, which, down, /);
+  assert.match(body("Key"), /return Change\(Keys, code, down, /);
+  assert.match(body("Move"), /if \(!Send\([^]*\) return false;[^]*Targets\.Enqueue/);
+  assert.match(body("Watch"), /lock \(Gate\) \{ Local\(\); LetGo\(false\); /);
+  assert.match(body("ReleaseAll"), /LetGo\(true\);\s*for \(int left = Tries; left > 0 && Keys\.Count \+ Pressed\.Count > 0; left--\) \{ Thread\.Sleep\(Pause\); LetGo\(true\); \}/);
+  const [, tries, pause] = bare.match(/const int Tries = (\d+), Pause = (\d+);/), [, kill] = fs.readFileSync(path.join(__dirname, "../src/system/sink.js"), "utf8").match(/\bKILL = (\d+)/);
+  assert.ok(tries > 1 && tries * pause <= kill / 2, "done before it is killed");
   assert.match(ps, /-IgnoreWarnings/);
   assert.doesNotMatch(ps, /\$args|param|Invoke-Expression|iex/i);
   const [file, args] = COMMANDS.win32();
@@ -136,4 +195,51 @@ test("lock and sleep are fixed commands, and the lock is watched", async () => {
   await until(() => linux.locked());
   linux.stop();
   await wait(0);
+});
+
+test("Linux: start() waits for the first answer, and what cannot be found out is unknown, never open", async (t) => {
+  let answer = "no";
+  const lock = new LinuxLock({ env: { XDG_SESSION_ID: "3" }, limit: 20, run: async () => (typeof answer === "function" ? answer() : answer) }), told = [], now = () => [lock.locked(), lock.unknown];
+  t.after(() => lock.stop());
+  lock.on("change", () => told.push(now()));
+  assert.deepEqual(now(), [true, true], "nobody has asked yet");
+  const started = lock.start();
+  assert.deepEqual(now(), [true, true], "asked, but not answered");
+  await started;
+  assert.deepEqual([now(), told], [[false, false], [[false, false]]]);
+  for (const [name, bad] of Object.entries({ "no LockedHint": "", nonsense: "maybe", constructor: "constructor", error: () => { throw new Error("Failed to connect to bus"); }, timeout: () => new Promise(() => {}) })) {
+    answer = "no"; await lock.start();
+    answer = bad; await lock.start();
+    assert.deepEqual(now(), [true, true], name);
+  }
+  answer = "yes"; await lock.start();
+  assert.deepEqual(now(), [true, false]);
+  answer = "no"; await lock.start();
+  lock.stop();
+  assert.deepEqual(now(), [true, true], "an old answer does not count for the next time");
+});
+
+test("Linux: an error while the host is on makes it unknown, with an event", { timeout: 10000 }, async (t) => {
+  let works = true;
+  const lock = new LinuxLock({ env: { XDG_SESSION_ID: "3" }, run: async () => { if (!works) throw new Error("gone"); return "no"; } }), told = [];
+  t.after(() => lock.stop());
+  await lock.start();
+  lock.on("change", () => told.push([lock.locked(), lock.unknown]));
+  works = false;
+  await until(() => told.length === 1, "told", 4000);
+  works = true;
+  await until(() => told.length === 2, "told again", 4000);
+  assert.deepEqual(told, [[true, true], [false, false]]);
+});
+
+test("Windows: known as soon as it has answered, unknown until then", async () => {
+  let state = "unknown";
+  const power = Object.assign(new EventEmitter(), { getSystemIdleState: () => state }), lock = new WindowsLock({ powerMonitor: power }), told = [], now = () => [lock.locked(), lock.unknown];
+  lock.on("change", () => told.push(now()));
+  await lock.start();
+  assert.deepEqual([now(), told], [[true, true], []]);
+  state = "idle"; await lock.start();
+  assert.deepEqual(now(), [false, false]);
+  power.emit("lock-screen");
+  assert.deepEqual([now(), told], [[true, false], [[false, false], [true, false]]]);
 });

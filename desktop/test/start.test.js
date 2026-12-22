@@ -7,7 +7,7 @@ const { createStart } = require("../src/start");
 const { temporary } = require("./helpers");
 
 test("on Linux it starts with the computer only when asked, and the AppImage takes our links", { skip: process.platform === "win32" }, (t) => {
-  const home = temporary(t), ran = [], start = createStart({ app: { isPackaged: true }, platform: "linux", env: { APPIMAGE: "/apps/Novrin Remote.AppImage" }, home, run: (...what) => ran.push(what.slice(0, 2)) });
+  const home = temporary(t), ran = [], start = createStart({ app: { isPackaged: true }, platform: "linux", env: { APPIMAGE: "/apps/Novrin Remote.AppImage", APPDIR: "/tmp/.mount_x" }, execPath: "/tmp/.mount_x/novrin-remote", home, run: (...what) => ran.push(what.slice(0, 2)) });
   const file = path.join(home, ".config/autostart/novrin-remote.desktop");
   start.prepare();
   assert.deepEqual([start.trouble, start.isOn(), fs.existsSync(file)], [null, false, false]);

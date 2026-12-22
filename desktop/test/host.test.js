@@ -1,5 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
@@ -386,6 +387,29 @@ test("a computer that does not let the app move and type says so, and only to a 
   assert.deepEqual(states(line), [{ t: "state", state: "open" }, { t: "state", state: "locked" }, { t: "state", state: "locked", input: false }, { t: "state", state: "open", input: false }, { t: "state", state: "open" }, { t: "state", state: "open", input: false }]);
 });
 
+test("a computer that cannot be shown stays shut, also when it was on before", async (t) => {
+  const { host, folder } = await fakeHost(t);
+  await host.close();
+  const { host: again } = await fakeHost(t, { folder, refusal: "Not here.", on: false });
+  await assert.rejects(again.start(), { kind: "off", message: "Not here." });
+  await assert.rejects(again.turnOn(), { message: "Not here." });
+  assert.deepEqual([again.state().on, again.state().wanted, again.state().port], [false, true, null]);
+});
+test("nobody gets in before it was asked whether the screen is locked, and it says when that cannot be found out", async (t) => {
+  let answer;
+  const lock = Object.assign(new EventEmitter(), { unknown: true, locked() { return this.unknown; }, start: () => new Promise((done) => { answer = done; }) });
+  const { host } = await fakeHost(t, { lock, on: false }), turning = host.turnOn();
+  await until(() => answer, "it is asked");
+  assert.deepEqual([host.state().on, host.state().port], [false, null]);
+  answer();
+  await turning;
+  assert.deepEqual([host.state().on, host.state().lockUnknown], [true, true]);
+  let changes = 0;
+  host.on("change", () => { changes += 1; });
+  lock.unknown = false;
+  lock.emit("change");
+  assert.deepEqual([host.state().lockUnknown, changes], [false, 1]);
+});
 test("until the sign is on the screen a device gets nothing and moves nothing, and without a sign it is sent away", async (t) => {
   let shown, failed;
   const fake = await fakeHost(t, { sign: { show: () => new Promise((yes, no) => { shown = yes; failed = no; }), hide() {} } }), device = await newDevice(t, fake);

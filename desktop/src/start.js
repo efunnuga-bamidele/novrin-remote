@@ -4,6 +4,7 @@ const { execFile } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { ownAppImage } = require("./appimage");
 
 const BACKGROUND = "--background";
 /** A program for the Exec line of a .desktop file: quoted, and then escaped as every value there. */
@@ -21,8 +22,8 @@ function put(file, text) {
 const isOff = (text) => /^\s*(?:Hidden\s*=\s*true|X-GNOME-Autostart-enabled\s*=\s*false)\s*$/im.test(text);
 
 /** `prepare` never throws, because the app must open without it; `trouble` is then what to tell. */
-function createStart({ app, platform = process.platform, env = process.env, home = os.homedir(), run = execFile }) {
-  const program = env.APPIMAGE || process.execPath;
+function createStart({ app, platform = process.platform, env = process.env, home = os.homedir(), run = execFile, execPath = process.execPath }) {
+  const image = ownAppImage(env, execPath), program = image ?? execPath;
   if (!app.isPackaged || !["win32", "linux"].includes(platform)) return { can: false, isOn: () => false, set() {}, prepare() {} };
   if (platform === "win32") {
     const login = { name: "Novrin Remote", path: process.execPath, args: [BACKGROUND] };
@@ -44,7 +45,7 @@ function createStart({ app, platform = process.platform, env = process.env, home
     set(on) { if (on) put(file, autostart); else fs.rmSync(file, { force: true }); this.trouble = null; },
     prepare() {
       const start = attempt("starting with the computer", () => { if (isOn()) put(file, autostart); }); // the AppImage may lie somewhere else now
-      const links = env.APPIMAGE ? attempt("opening pairing links", () => { // the rpm brings its own entry
+      const links = image ? attempt("opening pairing links", () => { // the rpm brings its own entry
         const name = "novrin-remote-link.desktop";
         put(path.join(env.XDG_DATA_HOME || path.join(home, ".local", "share"), "applications", name), entry(program, "%u", "NoDisplay=true", "MimeType=x-scheme-handler/novrinremote;"));
         run("xdg-mime", ["default", name, "x-scheme-handler/novrinremote"], () => {});

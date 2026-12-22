@@ -19,7 +19,7 @@ const SYSTEM = { win32: "windows", linux: "linux", darwin: "mac" };
 /**
  * Needed: `folder` for its files, `name` of this computer, `source` and `sink` (see session.js), `clipboard`, `act(name)`, and
  * `sign`: { show({ name, kind, since }), hide() }, the visible sign. If it cannot be shown, nobody gets in.
- * `lock`: { locked(), on("change") }, and start() and stop() where it has to be asked for. `knownMacs()`: cards of the computers this one is paired with. The rest is for tests.
+ * `lock`: { locked(), unknown, on("change") }, and start() (fulfilled once it was asked) and stop() where it has to be asked for. `refusal`: why this computer cannot be shown at all, or null. `knownMacs()`: cards of the computers this one is paired with. The rest is for tests.
  * Events: "change" (something in state() is new), "paired" (device), "trouble" (Error).
  */
 class Host extends EventEmitter {
@@ -33,7 +33,7 @@ class Host extends EventEmitter {
     options.source.on?.("screens", () => this.#session?.screensChanged());
     options.sink.on?.("local", () => this.#session?.local());
     options.sink.on?.("change", () => { this.#session?.inputChanged(); this.emit("change"); });
-    options.lock?.on("change", () => this.#session?.setLocked(options.lock.locked()));
+    options.lock?.on("change", () => { this.#session?.setLocked(options.lock.locked()); if (this.#door) this.emit("change"); });
   }
 
   /* ---------------- for the window ---------------- */
@@ -46,6 +46,7 @@ class Host extends EventEmitter {
       pairing: code && { ...code, links: addresses.map((host) => ({ address: host, link: makeLink({ host, port: this.#port, fingerprint: this.#identity.fingerprint, code: code.code }) })) },
       devices: book?.devices() ?? [], connected: this.#session && { ...this.#session.device, since: this.#session.since },
       connections: book?.past() ?? [], cards: book?.cards() ?? [], input: sink.state?.() ?? { ready: true, localWins: false, problem: null },
+      lockUnknown: this.#door !== null && this.#options.lock?.unknown === true,
     };
   }
   /** Goes on as it was when the app was closed. */
@@ -100,10 +101,13 @@ class Host extends EventEmitter {
   }
   async #open() {
     if (this.#door) return;
+    if (this.#options.refusal) throw new Trouble("off", this.#options.refusal);
     this.#load();
     const { port, bind, limits, times, peerOf, source, sink, lock } = this.#options;
+    await lock?.start?.(); // before anybody can get in
     const door = createDoor({ identity: this.#identity, limits, times, peerOf, greet: (line) => this.#greet(line) });
     try { this.#port = await door.listen(port, bind); } catch (error) {
+      lock?.stop?.();
       if (!["EADDRINUSE", "EACCES"].includes(error.code)) throw error; // Windows says EACCES when another program keeps the port to itself
       throw new Trouble("port", `Port ${port} is already in use on this computer, so your devices cannot get in. Most likely Novrin Remote is already running here for another person who is signed in. Quit it there, or restart this computer, and turn this on again.`, { cause: error });
     }
@@ -111,7 +115,6 @@ class Host extends EventEmitter {
     // Where the system asks at the computer (Wayland), it asks now, while the owner is there. A "no" is told to the viewer later.
     source.prepare?.().catch((error) => this.emit("trouble", error));
     sink.start?.();
-    lock?.start?.();
   }
   async #shut() {
     const door = this.#door;
