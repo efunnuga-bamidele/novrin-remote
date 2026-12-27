@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const http = require("node:http");
 const net = require("node:net");
 const tls = require("node:tls");
-const { codeSecret, roomOf } = require("../src/meeting/address");
+const { codeSecret, deviceSecret, roomOf } = require("../src/meeting/address");
 const { callRoom, WAITS } = require("../src/meeting/join");
 const { Waiting } = require("../src/meeting/waiting");
 const { openIdentity } = require("../src/host/certificate");
@@ -24,13 +24,22 @@ function viewerFor(t, meeting, { times, ...options } = {}) {
   t.after(() => viewer.close());
   return viewer;
 }
-/** A host that waits in its room and in the one of its code. */
+/** What the host says to the meeting point for this device of it. */
+const secretOf = (fake, id) => deviceSecret(JSON.parse(fs.readFileSync(path.join(fake.folder, "room.json"), "utf8")).secret, id);
+/** One socket at a meeting point: what it heard, and the code of its end. */
+function visit(t, url, first) {
+  const socket = new WebSocket(url), said = [], over = new Promise((done) => { socket.onclose = ({ code }) => done(code); });
+  socket.binaryType = "arraybuffer";
+  socket.onmessage = ({ data }) => said.push(data);
+  t.after(() => socket.close());
+  return { socket, said, over, open: new Promise((done) => { socket.onopen = () => { if (first) socket.send(JSON.stringify(first)); done(); }; }) };
+}
+/** A host that waits in the room of its code. */
 async function away(t, relay, options, forViewer) {
   const meeting = { relay, key: "" }, fake = await fakeHost(t, { meeting, ...options }), { host } = fake;
   host.setAnywhere(true);
   const { code } = host.startPairing();
   await until(() => host.state().anywhere.state === "waiting", "it waits", 10_000);
-  await wait(200); // the room of the code too
   return { fake, host, code, meeting, viewer: viewerFor(t, meeting, forViewer) };
 }
 async function openSession(viewer, id) {
@@ -77,7 +86,7 @@ const runs = {
     server.on("tlsClientError", () => {});
     t.after(() => { waiting.close(); server.close(); });
     await until(() => server.address(), "a port");
-    const { secret } = JSON.parse(fs.readFileSync(path.join(fake.folder, "room.json"), "utf8")), rooms = [secret, codeSecret(next)];
+    const rooms = [secretOf(fake, host.state().devices[0].id), codeSecret(next)];
     waiting.wait({ relay, key: "", port: server.address().port }, rooms);
     await until(() => rooms.every((one) => waiting.state(one) === "waiting"), "it waits", 5000);
     await viewer.check(id);
@@ -111,6 +120,34 @@ const runs = {
     assert.ok(late >= 590 && late < 1500, `${late}`);
     await assert.rejects(viewerFor(t, { relay }).pair({ address: "", code: "ABCDE12345" }), { kind: "short_code" });
     await assert.rejects(viewerFor(t, { relay: null }).pair(how), { kind: "no_meeting" });
+  },
+  async "a removed device: nobody waits in its room any more and its line ends, while another device stays and connects"(t, relay) {
+    const { fake, host, code, viewer } = await away(t, relay);
+    await viewer.pair({ address: "", code });
+    const gone = host.state().devices[0].id, other = viewerFor(t, { relay, key: "" }), next = host.startPairing().code;
+    await until(() => host.state().anywhere.state === "waiting", "it waits");
+    const id = await other.pair({ address: "", code: next });
+    const stays = host.state().devices.find((one) => one.id !== gone).id, [old, room] = [gone, stays].map((one) => roomOf(secretOf(fake, one))), { session } = await openSession(other, id);
+    assert.notEqual(old, room);
+    const line = visit(t, `${relay}/v1/call/${old}`);
+    await until(() => line.said.includes('{"t":"open"}'), "its line");
+    host.removeDevice(gone);
+    await until(() => line.said.includes('{"t":"ended"}'), "its line ended", 1000);
+    assert.equal(await visit(t, `${relay}/v1/call/${old}`).over, 4001);
+    session.key("KeyB", true);
+    await until(() => fake.sink.did.includes("KeyB down"), "the other one goes on");
+    assert.deepEqual([session.state().status, host.state().anywhere.state], ["open", "waiting"]);
+    session.end();
+    await until(() => !host.state().connected, "ended");
+    (await openSession(other, id)).session.end();
+  },
+  async "silent ones in a room do not keep its owner out: the oldest makes place"(t, relay) {
+    const secret = codeSecret("SQRPNMKJHGFEDCBA"), url = `${relay}/v1/wait/${roomOf(secret)}`, silent = [];
+    for (let i = 0; i < 3; i++) { silent.push(visit(t, url)); await silent[i].open; await wait(5); }
+    const owner = visit(t, url, { t: "wait", secret });
+    assert.equal(await silent[0].over, 4003);
+    await until(() => owner.said.includes('{"t":"waiting"}'), "the owner waits");
+    assert.deepEqual(silent.slice(1).map((one) => one.socket.readyState), [1, 1]);
   },
 };
 
@@ -186,4 +223,4 @@ const alone = {
     assert.deepEqual([viewer.computers()[0].state, viewer.computers()[0].detail], ["away", MEETING]);
   },
 };
-module.exports = { runs, alone, away, viewerFor, openSession, own, safeStorage };
+module.exports = { runs, alone, away, secretOf, viewerFor, openSession, own, safeStorage };

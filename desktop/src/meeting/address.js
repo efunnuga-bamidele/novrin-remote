@@ -34,7 +34,9 @@ function anywhereOf(told) {
 const roomOf = (secret) => sha256(secret);
 /** The secret of the room that is there only while a code is shown. */
 const codeSecret = (code) => createHmac("sha256", code).update("novrin-remote-meet-v1").digest("base64url");
-/** The secret of the room of this computer, made once. Only its owner can read the file, like the one of the certificate. */
+/** The secret of the room of one paired device, made of the one of this computer. */
+const deviceSecret = (secret, id) => createHmac("sha256", secret).update(`novrin-remote-device-v1|${id}`).digest("base64url");
+/** The secret of this computer, made once. Only its owner can read the file, like the one of the certificate. */
 function openSecret(file) {
   const kept = readJson(file)?.secret;
   if (isToken(kept)) return kept;
@@ -61,4 +63,4 @@ function openMeeting(folder, builtIn = BUILT_IN) {
     },
   };
 }
-module.exports = { BUILT_IN, relayOf, parseRelay, anywhereOf, roomOf, codeSecret, openSecret, openMeeting };
+module.exports = { BUILT_IN, relayOf, parseRelay, anywhereOf, roomOf, codeSecret, deviceSecret, openSecret, openMeeting };

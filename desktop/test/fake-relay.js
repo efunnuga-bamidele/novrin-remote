@@ -82,7 +82,9 @@ async function startRelay({ port = 0, key = "" } = {}) {
     for (const one of [...all("new"), ...all("caller")]) if (!one.joined && at - one.at > MOST.answer) end(one, CLOSE.nobody);
     here.add(me);
     if (kind === "wait") {
-      if (all("new").length >= MOST.unanswered) end(me, CLOSE.busy); else Object.assign(me, { role: "new", at });
+      const [oldest, ...more] = all("new"); // in the order they came
+      if (more.length + 1 >= MOST.unanswered) end(oldest, CLOSE.busy); // silent ones cannot keep the owner out
+      Object.assign(me, { role: "new", at });
     } else if (kind === "call") {
       const [host] = all("host"), callers = all("caller");
       if (!host) return end(me, CLOSE.nobody);
