@@ -6,6 +6,7 @@ See, control and wake your own computers from your other devices. Off until its 
 
 - **See another computer:** open Novrin Remote there, choose **This computer**, turn it on and choose **Show a code**. Here choose **My computers**, **Add a computer**, and type the address and the code. Then choose **Connect**. While the picture has the mouse and the keyboard, Ctrl+Alt+Shift gives them back.
 - **Let your devices see this computer:** turn it on under **This computer**, show a code, and scan the picture or type the code on the other device. While somebody is connected, a bar on every screen says who, with a button that ends it.
+- **Connect from anywhere:** for computers that share no network and no VPN. Off until you turn it on under **This computer**, with the address of a meeting point (the Worker in `../relay`; none is built in yet). A code then has 16 characters and is enough alone: on the other computer leave the address empty. Everything goes through the meeting point, still encrypted from one end to the other: it sees neither screen nor keys, only the internet addresses of both, when, and how much. It is slower than at home.
 - **Wake:** works only from inside the home network. When you are elsewhere, another computer at home has to send the signal: one that is on and paired with yours, or the small `waker`. Not every computer can be woken; it often has to be turned on in its settings first.
 - Closing the window does not end the app. Quit it from its icon beside the clock, or in Settings.
 
