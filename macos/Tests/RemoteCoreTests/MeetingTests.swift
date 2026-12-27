@@ -6,11 +6,11 @@ import os
 import Testing
 
 /// Stands for a meeting point. Whoever speaks first is a host and waits; everybody else is a viewer, who is joined
-/// with `to` at once. Without `to` nobody is there; with `closing` each call ends at once with that code.
+/// with `to` at once. Without `to` nobody is there; with `closing` each call ends at once with that code; `mute`: it never answers a ping.
 final class FakeRelay: Sendable {
     let calls = OSAllocatedUnfairLock(initialState: 0), times = OSAllocatedUnfairLock<[ContinuousClock.Instant]>(initialState: []), relay: String
     private let listener: NWListener, open = OSAllocatedUnfairLock<[NWConnection]>(initialState: [])
-    init(to: Address?, closing: UInt16? = nil) async throws {
+    init(to: Address?, closing: UInt16? = nil, mute: Bool = false) async throws {
         let p = NWParameters.tcp
         p.defaultProtocolStack.applicationProtocols.insert(NWProtocolWebSocket.Options(), at: 0)
         p.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
@@ -44,6 +44,7 @@ final class FakeRelay: Sendable {
                 while let (d, isText) = await hear() {
                     if isText {
                         isHost.withLock { $0 = true }
+                        if mute, d == Data("ping".utf8) { continue }
                         _ = await say(Data((d == Data("ping".utf8) ? "pong" : #"{"t":"waiting"}"#).utf8), .text)
                     } else if !(await t.put(d)) { break }
                 }
@@ -219,6 +220,16 @@ final class FakeRelay: Sendable {
         #expect(try FileManager.default.attributesOfItem(atPath: kept)[.posixPermissions] as? Int == 0o600)
         await r.host.stop()
         #expect(await r.host.status.meeting == nil)
+    }
+    @Test func aSilentMeetingPointCountsAsGone() async throws {
+        let r = try await Rig(), good = try await FakeRelay(to: r.address), dead = try await FakeRelay(to: r.address, mute: true)
+        var t = Timing()
+        (t.meetPing, t.meetDead, t.meetAgain) = (0.3, 1, [0.1])
+        let waiters = [good, dead].map { Waiter(MeetingPoint(typed: $0.relay)!, Secret(code: "ABCDEFGHJKMNPQRS"), port: r.address.port, lines: Lines(), timing: t) }
+        #expect(await until(5) { dead.calls.withLock { $0 } == 3 })
+        #expect(good.calls.withLock { $0 } == 1 && waiters[0].state == .waiting)
+        waiters.forEach { $0.stop() }
+        await r.host.stop()
     }
     /// Paired by code alone; then the meeting point goes away in the middle.
     @Test func theMeetingPointGoesAwayInTheMiddle() async throws {
