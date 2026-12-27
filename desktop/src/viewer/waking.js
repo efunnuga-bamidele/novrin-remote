@@ -2,10 +2,10 @@
 "use strict";
 const { EventEmitter } = require("node:events");
 const { setTimeout: sleep } = require("node:timers/promises");
-const { ask, reach } = require("./connection");
+const { ask, reach, seldom } = require("./connection");
 const { Trouble } = require("../trouble");
 
-const TIMES = { wake: 90_000, try: 4000, rest: 2000, helper: 5000, second: 1100 };
+const TIMES = { wake: 90_000, try: 4000, rest: 2000, helper: 5000, second: 1100, far: 10_000 };
 const HINTS = {
   mac: "A Mac wakes only from sleep, not when it is off, and “Wake for network access” must be on.",
   other: "Waking must be allowed in its BIOS and in the settings of its network card.",
@@ -44,7 +44,7 @@ class Waking extends EventEmitter {
   #pause(ms) { return this.#with.pause(ms, this.#stop.signal); }
 
   async #run() {
-    const { computer, helpers, now, times } = this.#with, { signal } = this.#stop, { name } = computer, begun = now();
+    const { computer, helpers, now, times } = this.#with, { signal } = this.#stop, { name } = computer, begun = now(), visit = seldom(times.far, now);
     await Promise.all([this.#own(), ...helpers.map((helper) => this.#help(helper))]);
     let last = null;
     for (;;) {
@@ -53,7 +53,7 @@ class Waking extends EventEmitter {
       if (left <= 0) break;
       if (this.#sent) this.#tell("waiting", last === "refused" ? `${name} is on, but Novrin Remote does not answer there yet…` : `Waiting for ${name} to answer…`, Math.ceil(left / 1000));
       try {
-        (await reach(computer, { limit: Math.min(times.try, left), signal })).line.cut();
+        (await reach(computer, { limit: Math.min(times.try, left), signal, visit })).line.cut();
         const words = `${name} is awake.`;
         this.#tell("awake", words);
         return { awake: true, reason: null, words };

@@ -19,7 +19,7 @@ const allowed = (rights) => RIGHTS.filter((right) => list(rights).includes(right
 function openBook(folder, { now = Date.now, trouble = () => {} } = {}) {
   const files = { host: path.join(folder, "host.json"), past: path.join(folder, "connections.json") };
   const saved = readJson(files.host) ?? {}, past = list(readJson(files.past)?.connections);
-  const data = { version: 1, on: saved.on === true, devices: list(saved.devices).filter((one) => typeof one?.id === "string" && typeof one.hash === "string"), cards: list(saved.cards) };
+  const data = { version: 1, on: saved.on === true, anywhere: saved.anywhere === true, devices: list(saved.devices).filter((one) => typeof one?.id === "string" && typeof one.hash === "string"), cards: list(saved.cards) };
   const contents = { host: () => data, past: () => ({ version: 1, connections: past }) }, unsaved = new Set(), open = new Set();
   /** `again`: tell it even when the last time failed too. */
   function write(name, again) {
@@ -35,6 +35,9 @@ function openBook(folder, { now = Date.now, trouble = () => {} } = {}) {
   return {
     get on() { return data.on; },
     set on(on) { data.on = on === true; save(); },
+    /** Whether paired devices may come through the meeting point. */
+    get anywhere() { return data.anywhere; },
+    set anywhere(on) { data.anywhere = on === true; save(); },
     devices: () => data.devices.map(({ hash, ...one }) => ({ ...one, rights: [...one.rights] })),
     device: find,
     /** A new device; its token is given once and not kept. */

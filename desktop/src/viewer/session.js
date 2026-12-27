@@ -3,11 +3,12 @@
 const { EventEmitter } = require("node:events");
 const { setTimeout: sleep } = require("node:timers/promises");
 const { ask, macsOf, reach, troubleFrom } = require("./connection");
+const { anywhereOf } = require("../meeting/address");
 const { Trouble } = require("../trouble");
 
 const TIMES = { limit: 10_000, again: 60_000, rests: [500, 1000, 2000, 3000], move: 8 };
 const MOST = 48 * 1024 * 1024, TEXT = 1000; // more bytes of undrawn pictures than any honest host sends; characters in one message
-const COMES_BACK = ["unreachable", "refused", "no_way", "slow"];
+const COMES_BACK = ["unreachable", "refused", "no_way", "slow", "meeting", "absent", "crowded"];
 const ENDS = {
   you: () => "Disconnected.",
   off: (name) => `${name} does not let your devices see it any more.`,
@@ -177,7 +178,9 @@ class Session extends EventEmitter {
       this.#take(message);
       this.#problem = null;
       this.#wanted = this.#sleeping = false;
-      this.#welcomed({ mac: macsOf(message.mac) });
+      const anywhere = anywhereOf(message.anywhere);
+      if (anywhere !== undefined) this.#computer = { ...this.#computer, anywhere }; // when it leaves home now, it comes back this way
+      this.#welcomed({ mac: macsOf(message.mac), anywhere });
       this.#look();
       return this.#set("open");
     }

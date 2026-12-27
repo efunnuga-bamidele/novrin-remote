@@ -7,7 +7,8 @@ const LIFE = 10 * 60_000, TRIES = 5;
 function createPairing({ fingerprint, now = Date.now, code: make = newCode }) {
   let current = null; // { code, expires, tries }
   return {
-    start() { current = { code: make(), expires: now() + LIFE, tries: 0 }; return this.current(); },
+    /** `length` of the code; left out: the short one. */
+    start(length) { current = { code: make(length), expires: now() + LIFE, tries: 0 }; return this.current(); },
     stop() { current = null; },
     current: () => (current && current.tries < TRIES && now() < current.expires ? { code: current.code, shown: showCode(current.code), expires: current.expires } : null),
     /** Gives the code when the proof is right, and it is used up. Nothing here waits, so tries at the same moment come one after the other. */

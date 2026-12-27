@@ -1,7 +1,7 @@
 // The viewer: the paired computers with their state in words, sessions with them, and waking. Everything a window needs starts here.
 "use strict";
 const { EventEmitter } = require("node:events");
-const { pair, reach } = require("./connection");
+const { pair, reach, seldom } = require("./connection");
 const { openStore, UNREAD } = require("./store");
 const { Session } = require("./session");
 const { Waking, teach } = require("./waking");
@@ -12,21 +12,21 @@ const { Trouble } = require("../trouble");
 const SYSTEM = { win32: "windows", linux: "linux", darwin: "mac" };
 /** The state of a computer: what it is called, and the troubles that mean it. */
 const STATES = {
-  unknown: ["Not checked yet", []], ready: ["Ready", ["ready"]], asleep: ["Asleep or off", ["unreachable"]], away: ["Not reached", ["refused", "no_way", "slow", "gone"]],
+  unknown: ["Not checked yet", []], ready: ["Ready", ["ready"]], asleep: ["Asleep or off", ["unreachable", "absent"]], away: ["Not reached", ["refused", "no_way", "slow", "gone", "meeting", "crowded", "no_address"]],
   forgotten: ["Pair again", ["unauthorized", "removed", "no_token"]], other: ["Another computer answers", ["certificate", "strange"]],
 };
-const PAIR_AGAIN = STATES.forgotten[1];
+const PAIR_AGAIN = STATES.forgotten[1], MINUTE = 60_000;
 
 /**
  * Needed: `folder` for its file, `safeStorage` (Electron's, after the app is ready) and `name` of this device. The rest is for tests.
  * Event: "change" (computers() is new). Methods throw a Trouble: `message` is for people, `kind` for the program.
  */
 class Viewer extends EventEmitter {
-  #store; #options; #found = new Map(); #session = new Map(); #wakings = new Set();
+  #store; #options; #found = new Map(); #session = new Map(); #visits = new Map(); #wakings = new Set();
 
   constructor({ folder, safeStorage, platform = process.platform, ...options }) {
     super();
-    this.#options = { kind: SYSTEM[platform], wake: sendWake, interfaces: undefined, checkLimit: 5000, times: {}, ...options };
+    this.#options = { kind: SYSTEM[platform], wake: sendWake, interfaces: undefined, checkLimit: 5000, times: {}, meeting: { relay: null }, ...options };
     this.#store = openStore(folder, safeStorage, platform, options.now);
   }
 
@@ -39,12 +39,12 @@ class Viewer extends EventEmitter {
   computers() {
     return this.#store.all().map(({ id, name, system, host, port, mac }) => {
       const kind = this.#store.token(id) ? this.#found.get(id) : "no_token", [state, [words]] = Object.entries(STATES).find(([, [, kinds]]) => kinds.includes(kind)) ?? ["unknown", STATES.unknown];
-      return { id, name, system, address: addressOf({ host, port }), state, words, detail: ["unknown", "ready"].includes(state) ? null : new Trouble(kind === "removed" ? "unauthorized" : kind).message, canConnect: system !== "waker", canWake: system !== "waker" && mac.length > 0 };
+      return { id, name, system, address: host === null ? "From anywhere" : addressOf({ host, port }), state, words, detail: ["unknown", "ready"].includes(state) ? null : new Trouble(kind === "removed" ? "unauthorized" : kind).message, canConnect: system !== "waker", canWake: system !== "waker" && mac.length > 0 };
     });
   }
-  /** { link }, or { address, code }. Gives the id. */
+  /** { link }, or { address, code }; with an empty address the code alone, through the meeting point. Gives the id. */
   async pair(how) {
-    const { name, kind, times } = this.#options, found = await pair(how, { name, kind, limit: times.limit }), id = this.#store.add(found);
+    const { name, kind, times, meeting } = this.#options, found = await pair(how, { name, kind, relay: meeting.relay, limit: times.limit }), id = this.#store.add(found);
     this.#session.get(id)?.end();
     this.#set(id, "ready", true);
     return id;
@@ -54,11 +54,16 @@ class Viewer extends EventEmitter {
     this.#store.remove(id);
     this.#session.get(id)?.end();
     this.#found.delete(id);
+    this.#visits.delete(id);
     this.emit("change");
   }
-  /** Looks whether a computer answers, and with the right certificate. Nothing is sent to it, so it does not count as a visit there. */
+  /** Looks whether a computer answers, and with the right certificate. Nothing is sent to it, so it does not count as a visit there. The meeting point is asked at most once a minute; until then what it said last stays. */
   async check(id) {
-    try { (await reach(this.#store.get(id), { limit: this.#options.checkLimit })).line.cut(); this.#set(id, "ready"); } catch (error) { if (error.kind === "forgotten") throw error; this.#set(id, error.kind); }
+    const computer = this.#store.get(id);
+    if (!this.#visits.has(id)) this.#visits.set(id, seldom(MINUTE, this.#options.now));
+    let asked = true;
+    const visit = () => (asked = this.#visits.get(id)?.() === true);
+    try { (await reach(computer, { limit: this.#options.checkLimit, visit })).line.cut(); this.#set(id, "ready"); } catch (error) { if (asked) this.#set(id, error.kind); }
   }
   async checkAll() { await Promise.all(this.#store.all().map(({ id }) => this.check(id).catch(() => {}))); }
 
@@ -68,7 +73,7 @@ class Viewer extends EventEmitter {
     if (computer.system === "waker") throw new Trouble("waker");
     if (!token) throw new Trouble("no_token");
     this.#session.get(id)?.end();
-    const session = new Session({ computer, token, view, maxSide, times: this.#options.times, welcomed: ({ mac }) => { if (this.#has(id)) { this.#store.learn(id, mac); this.#set(id, "ready", true); } } });
+    const session = new Session({ computer, token, view, maxSide, times: this.#options.times, welcomed: (told) => { if (this.#has(id)) { this.#store.learn(id, told); this.#set(id, "ready", true); } } });
     this.#session.set(id, session);
     session.on("change", () => {
       const { status, reason } = session.state();

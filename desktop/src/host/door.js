@@ -30,6 +30,7 @@ function createDoor({ identity, greet, limits, times, peerOf = (socket) => socke
     const socket = new tls.TLSSocket(raw, { isServer: true, secureContext });
     socket.disableRenegotiation();
     const line = new Line(socket, { early: true, times });
+    line.port = /(^|:)127\.0\.0\.1$/.test(raw.remoteAddress) ? raw.remotePort : null; // tells a line from the meeting point from one of this computer itself
     const leave = () => { clearTimeout(timer); waiting.delete(line); };
     const timer = setTimeout(() => line.cut(), early);
     line.welcomed = () => { leave(); line.open(); };

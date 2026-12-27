@@ -132,7 +132,7 @@ test("unknown, malformed and removed tokens", async (t) => {
   const fake = await fakeHost(t), { id, token } = await newDevice(t, fake);
   for (const wrong of [undefined, "", 7, "A".repeat(43), `${token}x`, sha256(token)]) assert.equal((await hello(t, fake, wrong)).got[0].code, "unauthorized");
   const line = await hello(t, fake, token);
-  assert.deepEqual(line.got[0], { t: "welcome", host_name: "Desk", system: "windows", mac: [], rights: ["see", "control"], state: "open", screens: SCREENS.map(({ bounds, ...one }) => one) });
+  assert.deepEqual(line.got[0], { t: "welcome", host_name: "Desk", system: "windows", mac: [], anywhere: null, rights: ["see", "control"], state: "open", screens: SCREENS.map(({ bounds, ...one }) => one) });
   fake.host.removeDevice(id);
   assert.equal((await line.next("bye")).why, "removed");
   assert.equal((await hello(t, fake, token)).got[0].code, "unauthorized");

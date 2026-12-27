@@ -7,28 +7,36 @@ const { allowed, openBook } = require("./book");
 const { createDoor } = require("./door");
 const { createPairing } = require("./pairing");
 const { Session, publicScreen } = require("./session");
+const { codeSecret, openSecret, roomOf } = require("../meeting/address");
+const { Waiting } = require("../meeting/waiting");
 const { PORT, makeLink } = require("../protocol/links");
 const { ownAddresses, ownMacs } = require("../protocol/networks");
-const { hostProof, isName } = require("../protocol/proofs");
+const { LONG, hostProof, isName } = require("../protocol/proofs");
 const { normaliseMac, sendWake } = require("../protocol/wake");
 const { Trouble } = require("../trouble");
 
 const KINDS = ["mac", "windows", "linux", "android"], WAKE_LINES = 8;
+const ANYWHERE = {
+  calling: "Calling the meeting point…", waiting: "On. Your paired devices can reach this computer from any place.",
+  lost: new Trouble("meeting").message, refused: new Trouble("locked_out").message,
+};
 const SYSTEM = { win32: "windows", linux: "linux", darwin: "mac" };
 
 /**
  * Needed: `folder` for its files, `name` of this computer, `source` and `sink` (see session.js), `clipboard`, `act(name)`, and
  * `sign`: { show({ name, kind, since }), hide() }, the visible sign. If it cannot be shown, nobody gets in.
- * `lock`: { locked(), unknown, on("change") }, and start() (fulfilled once it was asked) and stop() where it has to be asked for. `refusal`: why this computer cannot be shown at all, or null. `knownMacs()`: cards of the computers this one is paired with. The rest is for tests.
+ * `lock`: { locked(), unknown, on("change") }, and start() (fulfilled once it was asked) and stop() where it has to be asked for. `refusal`: why this computer cannot be shown at all, or null. `knownMacs()`: cards of the computers this one is paired with. `meeting`: the address of the meeting point (see meeting/address.js). The rest is for tests.
  * Events: "change" (something in state() is new), "paired" (device), "trouble" (Error).
  */
 class Host extends EventEmitter {
-  #book = null; #identity = null; #pairing = null; #door = null; #port = null; #session = null; #ended = null; #options; #wakes = new Set(); #lastWake = -Infinity; #turning = Promise.resolve();
+  #book = null; #identity = null; #pairing = null; #door = null; #port = null; #session = null; #ended = null; #options; #wakes = new Set(); #lastWake = -Infinity; #turning = Promise.resolve(); #waiting; #secret = null; #expiry = null;
 
   constructor(options) {
     super();
     if (typeof options.sign?.show !== "function" || typeof options.sign.hide !== "function") throw new TypeError("A host needs a visible sign");
-    this.#options = { port: PORT, system: SYSTEM[process.platform], knownMacs: () => [], interfaces: undefined, wake: sendWake, now: Date.now, ...options };
+    this.#options = { port: PORT, system: SYSTEM[process.platform], knownMacs: () => [], interfaces: undefined, wake: sendWake, now: Date.now, meeting: { relay: null, key: "" }, ...options };
+    this.#waiting = new Waiting(options.meetingTimes);
+    this.#waiting.on("change", () => this.emit("change"));
     try { this.#load(); } catch { /* start() and turnOn() try again and tell it */ }
     options.source.on?.("screens", () => this.#session?.screensChanged());
     options.sink.on?.("local", () => this.#session?.local());
@@ -44,6 +52,7 @@ class Host extends EventEmitter {
     return {
       on: this.#door !== null, wanted: book?.on === true, name, port: this.#port, fingerprint: this.#identity?.fingerprint ?? null, addresses,
       pairing: code && { ...code, links: addresses.map((host) => ({ address: host, link: makeLink({ host, port: this.#port, fingerprint: this.#identity.fingerprint, code: code.code }) })) },
+      anywhere: this.#anywhere(),
       devices: book?.devices() ?? [], connected: this.#session && { ...this.#session.device, since: this.#session.since },
       connections: book?.past() ?? [], cards: book?.cards() ?? [], input: sink.state?.() ?? { ready: true, localWins: false, problem: null },
       lockUnknown: this.#door !== null && this.#options.lock?.unknown === true,
@@ -62,11 +71,25 @@ class Host extends EventEmitter {
   close() { return this.#turn(() => this.#shut()); }
   startPairing() {
     if (!this.#door) throw new Trouble("off");
-    this.#pairing.start();
+    this.#pairing.start(this.#book.anywhere ? LONG : undefined);
+    this.#meet();
     this.emit("change");
     return this.state().pairing;
   }
-  stopPairing() { this.#pairing?.stop(); this.emit("change"); }
+  /** Whether paired devices, and whoever has the code, may come through the meeting point. Off: they are gone at once. */
+  setAnywhere(on) {
+    this.#load();
+    if (on && !this.#door) throw new Trouble("off");
+    if (on && !this.#options.meeting.relay) throw new Trouble("no_meeting");
+    if (on) this.#keepSecret();
+    this.#pairing.stop(); // the next code has another length
+    if (!on && this.#session && this.#waiting.has(this.#session.port)) this.#session.end("disconnected");
+    if (!on) this.#waiting.close();
+    try { this.#book.anywhere = on; } finally { this.#meet(); this.emit("change"); }
+  }
+  /** The address of the meeting point is another one. */
+  meetingChanged() { this.#waiting.close(); this.#meet(); this.emit("change"); }
+  stopPairing() { this.#pairing?.stop(); this.#meet(); this.emit("change"); }
   setRights(id, rights) {
     this.#load();
     if (this.#session?.device.id === id) this.#session.setRights(allowed(rights));
@@ -84,6 +107,26 @@ class Host extends EventEmitter {
   disconnect() { this.#session?.end("disconnected"); }
   /** Only after the person at this computer pressed the button. */
   sendClipboard() { this.#session?.sendClipboard(); }
+
+  /* ---------------- the meeting point ---------------- */
+
+  #keepSecret() {
+    try { this.#secret ??= openSecret(path.join(this.#options.folder, "room.json")); } catch (cause) { throw new Trouble("files", "The room for the meeting point could not be saved. Is the disk full, or the folder of this app locked?", { cause }); }
+  }
+  /** Waits in the rooms that belong to the state of things: the one of this computer, and the one of the code while it is shown. */
+  #meet() {
+    clearTimeout(this.#expiry);
+    const { meeting: { relay, key }, now } = this.#options, code = this.#door && this.#pairing.current();
+    if (code) this.#expiry = setTimeout(() => { this.#meet(); this.emit("change"); }, Math.max(0, code.expires - now()) + 50).unref();
+    if (!this.#door || !this.#book.anywhere || !relay || !this.#secret) return this.#waiting.close();
+    this.#waiting.wait({ relay, key, port: this.#port }, [this.#secret, ...(code?.code.length === LONG ? [codeSecret(code.code)] : [])]);
+  }
+  #anywhere() {
+    const on = this.#book?.anywhere === true, state = this.#waiting.state(this.#secret);
+    return { on, state, words: state && ANYWHERE[state] };
+  }
+  /** What paired devices keep of it. */
+  #told() { const { relay } = this.#options.meeting; return this.#book.anywhere && relay && this.#secret ? { relay, room: roomOf(this.#secret) } : null; }
 
   #turn(what) { const done = this.#turning.then(what); this.#turning = done.catch(() => {}); return done.finally(() => this.emit("change")); }
   /** What is kept, and the certificate. A file that cannot be read now is not a missing one: nothing new is made in its place. */
@@ -112,6 +155,8 @@ class Host extends EventEmitter {
       throw new Trouble("port", `Port ${port} is already in use on this computer, so your devices cannot get in. Most likely Novrin Remote is already running here for another person who is signed in. Quit it there, or restart this computer, and turn this on again.`, { cause: error });
     }
     this.#door = door;
+    if (this.#book.anywhere) try { this.#keepSecret(); } catch (error) { this.emit("trouble", error); }
+    this.#meet();
     // Where the system asks at the computer (Wayland), it asks now, while the owner is there. A "no" is told to the viewer later.
     source.prepare?.().catch((error) => this.emit("trouble", error));
     sink.start?.();
@@ -122,6 +167,7 @@ class Host extends EventEmitter {
     this.#pairing?.stop();
     let closed;
     try {
+      this.#meet();
       this.#session?.end("off");
       for (const line of this.#wakes) line.end({ t: "bye", why: "off" });
     } finally {
@@ -155,13 +201,13 @@ class Host extends EventEmitter {
   #pair(line, { name, kind, proof }) {
     if (!isName(name) || !KINDS.includes(kind)) throw new Trouble("internal", "This device did not tell a proper name.");
     let code;
-    try { code = this.#pairing.use(name, proof); } finally { this.emit("change"); }
+    try { code = this.#pairing.use(name, proof); } finally { this.#meet(); this.emit("change"); }
     const { id, token } = this.#book.add({ name, kind }), { fingerprint } = this.#identity;
     line.end({ t: "paired", token, device_id: id, ...this.#self(), proof: hostProof({ code, fingerprint, token }) });
     this.emit("paired", { id, name, kind });
     this.emit("change");
   }
-  #self() { return { host_name: this.#options.name, system: this.#options.system, mac: ownMacs(this.#options.interfaces) }; }
+  #self() { return { host_name: this.#options.name, system: this.#options.system, mac: ownMacs(this.#options.interfaces), anywhere: this.#told() }; }
 
   #hello(line, hello) {
     const device = this.#book.byToken(hello.token);
@@ -172,6 +218,7 @@ class Host extends EventEmitter {
     if (old && old.device.id !== device.id && hello.take_over !== true) throw new Trouble("busy");
     old?.end("taken_over");
     const session = new Session({ line, device, hello, source, sink, clipboard, locked, act: (name) => this.#act(session, name, act) });
+    session.port = line.port;
     this.#session = session;
     session.on("end", () => this.#over(session));
     session.on("trouble", (error) => this.emit("trouble", error));
