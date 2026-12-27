@@ -93,12 +93,12 @@ class Waiting extends EventEmitter {
     this.#unjoined += 1;
     const { signal } = this.#stop;
     try {
-      const socket = await joined(url, { limit: this.#times.answer, signal });
+      const { socket, early } = await joined(url, { limit: this.#times.answer, signal });
       if (signal.aborted) return socket.close();
       const line = net.connect({ port: this.#port, host: LOCAL }), one = { line, bridge: null };
       line.setNoDelay(true);
       this.#lines.add(one);
-      one.bridge = join(socket, line, () => this.#lines.delete(one));
+      one.bridge = join(socket, line, () => this.#lines.delete(one), early);
     } catch { /* the caller has gone, or the meeting point: the caller hears it there */ } finally { this.#unjoined -= 1; }
   }
 }

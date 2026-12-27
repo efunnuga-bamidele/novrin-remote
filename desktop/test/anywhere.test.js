@@ -3,12 +3,15 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { execFile } = require("node:child_process");
+const { createHash } = require("node:crypto");
 const fs = require("node:fs");
+const http = require("node:http");
 const net = require("node:net");
 const path = require("node:path");
+const { Duplex } = require("node:stream");
 const { test } = require("node:test");
 const { anywhereOf, codeSecret, openMeeting, parseRelay, roomOf } = require("../src/meeting/address");
-const { join, HELD, PIECE, WAITS } = require("../src/meeting/join");
+const { callRoom, join, HELD, PIECE, WAITS } = require("../src/meeting/join");
 const { restOf, Waiting } = require("../src/meeting/waiting");
 const { newCode, normaliseCode, showCode, viewerProof } = require("../src/protocol");
 const { alone, away, openSession, own, runs, viewerFor } = require("./anywhere-runs");
@@ -52,6 +55,44 @@ test("a fast sender and a slow reader: what waits in a bridge stays bounded, bot
   join(other, into.line);
   for (let i = 0; i < 2000 && !other.closed; i++) { other.onmessage?.({ data: new ArrayBuffer(PIECE) }); most = Math.max(most, into.line.writableLength); }
   assert.ok(other.closed && most <= HELD + PIECE, "cut, not kept");
+});
+test("200 small writes in quick succession arrive whole and in order, in far fewer messages, also when the line ends right after them", async () => {
+  const sent = [], socket = { readyState: 1, bufferedAmount: 0, send(data) { sent.push(Buffer.from(data)); }, close() { this.readyState = 2; } };
+  const line = new Duplex({ read() {}, write(_data, _coding, done) { done(); } }), all = Array.from({ length: 200 }, (_, i) => Buffer.from(`${i},`));
+  join(socket, line);
+  for (const one of all.slice(0, 100)) { line.push(one); await new Promise(setImmediate); }
+  await until(() => Buffer.concat(sent).equals(Buffer.concat(all.slice(0, 100))), "they leave without more to come");
+  for (const one of all.slice(100)) line.push(one);
+  line.push(null);
+  await until(() => socket.readyState === 2, "the end");
+  assert.ok(Buffer.concat(sent).equals(Buffer.concat(all)) && sent.length <= 50, `${sent.length} messages`);
+});
+/** A meeting point that says everything in one packet: open, bytes, and the end when it is asked to. Whoever waits is called at once. */
+async function hasty(t, words, end) {
+  const frame = (kind, data) => Buffer.concat([Buffer.from([0x80 | kind, data.length]), data]), said = Buffer.concat([frame(1, Buffer.from('{"t":"open"}')), ...words.map((one) => frame(2, Buffer.from(one))), ...(end ? [frame(1, Buffer.from('{"t":"ended"}'))] : [])]);
+  const server = http.createServer().listen(0, "127.0.0.1"), sockets = new Set();
+  server.on("upgrade", (request, socket) => {
+    sockets.add(socket);
+    socket.on("error", () => {});
+    const accept = createHash("sha1").update(`${request.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    const waits = request.url.startsWith("/v1/wait/");
+    setTimeout(() => socket.write(waits ? Buffer.concat([frame(1, Buffer.from('{"t":"waiting"}')), frame(1, Buffer.from(JSON.stringify({ t: "call", line: "0".repeat(32) })))]) : said), 20);
+  });
+  t.after(() => { for (const socket of sockets) socket.destroy(); server.close(); });
+  await until(() => server.address(), "a port");
+  return `ws://127.0.0.1:${server.address().port}`;
+}
+for (const end of [false, true]) test(`what comes in one packet with "open" is not lost, on either side${end ? ", nor the end that comes with it" : ""}`, async (t) => {
+  const relay = await hasty(t, ["one ", "two ", "three"], end), secret = codeSecret("ABCDEFGHJKMNPQRS"), hear = (line) => { const heard = { text: "", ended: false }; line.on("error", () => {}); line.on("data", (data) => { heard.text += data; }); line.on("end", () => { heard.ended = true; }); t.after(() => line.destroy()); return heard; };
+  const { port } = await callRoom({ relay, room: roomOf(secret) }, { limit: 3000 });
+  await wait(50);
+  const heard = [hear(net.connect(port, "127.0.0.1"))], waiting = new Waiting(), server = net.createServer((line) => heard.push(hear(line))).listen(0, "127.0.0.1");
+  t.after(() => { waiting.close(); server.close(); });
+  await until(() => server.address(), "a port");
+  waiting.wait({ relay, key: "", port: server.address().port }, [secret]);
+  await until(() => heard.length === 2 && heard.every((one) => one.text.length >= 13 && one.ended === end), "all of it", 2000);
+  assert.deepEqual(heard, Array(2).fill({ text: "one two three", ended: end }));
 });
 test("with anywhere off nothing dials out, codes have 10 characters, and paired and welcome say null", async (t) => {
   const calls = [], real = globalThis.WebSocket;
