@@ -5,50 +5,67 @@ import os
 @testable import RemoteCore
 import Testing
 
-/// Stands for a meeting point. Whoever speaks first is a host and waits; everybody else is a viewer, who is joined
-/// with `to` at once. Without `to` nobody is there; with `closing` each call ends at once with that code; `mute`: it never answers a ping.
+/// Stands for a meeting point, without looking at rooms. Whoever speaks first is a host and waits; everybody else is a
+/// viewer. It is joined with `to` at once or, with `joins`, with a host that waits here, as by the real one.
+/// Otherwise nobody is there; with `closing` each call ends at once with that code; `mute`: it never answers a ping.
 final class FakeRelay: Sendable {
+    typealias Heard = (Data, isText: Bool)
     let calls = OSAllocatedUnfairLock(initialState: 0), times = OSAllocatedUnfairLock<[ContinuousClock.Instant]>(initialState: []), relay: String
     private let listener: NWListener, open = OSAllocatedUnfairLock<[NWConnection]>(initialState: [])
-    init(to: Address?, closing: UInt16? = nil, mute: Bool = false) async throws {
+    init(to: Address?, closing: UInt16? = nil, mute: Bool = false, joins: Bool = false) async throws {
         let p = NWParameters.tcp
         p.defaultProtocolStack.applicationProtocols.insert(NWProtocolWebSocket.Options(), at: 0)
         p.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         let l = try NWListener(using: p)
         listener = l
+        /// `asked`: what to do with the answer of a host that was called; the next one to come is it.
+        let rooms = OSAllocatedUnfairLock<(hosts: [NWConnection], asked: [@Sendable (NWConnection) -> Void])>(initialState: ([], []))
         l.newConnectionHandler = { [calls, times, open] c in
             calls.withLock { $0 += 1 }
             times.withLock { $0.append(.now) }
             open.withLock { $0.append(c) }
             c.start(queue: .global())
-            @Sendable func say(_ d: Data, _ o: NWProtocolWebSocket.Opcode, _ code: UInt16? = nil) async -> Bool {
-                let m = NWProtocolWebSocket.Metadata(opcode: o)
-                if let code { m.closeCode = .privateCode(code) }
-                return await withCheckedContinuation { k in c.send(content: d, contentContext: .init(identifier: "m", metadata: [m]), completion: .contentProcessed { k.resume(returning: $0 == nil) }) }
-            }
-            @Sendable func hear() async -> (Data, isText: Bool)? {
-                await withCheckedContinuation { k in c.receiveMessage { d, x, _, _ in k.resume(returning: d.map { ($0, (x?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata)?.opcode == .text) }) } }
-            }
-            if let closing { Task { _ = await say(Data(), .close, closing) }; return }
-            guard let to else { return }
-            let isHost = OSAllocatedUnfairLock(initialState: false), t = NWConnection.here(to.port)
+            if let closing { Task { _ = await c.say(Data(), .close, closing) }; return }
+            guard to != nil || joins else { return }
+            if let answered = rooms.withLock({ $0.asked.isEmpty ? nil : $0.asked.removeFirst() }) { return answered(c) }
+            let spoke = OSAllocatedUnfairLock(initialState: false)
+            let first = Task { let h = await c.hear(); spoke.withLock { $0 = true }; return h }
             Task {
                 try? await Task.sleep(for: .milliseconds(200))
-                guard !isHost.withLock({ $0 }) else { return }
-                t.start(queue: .global())
-                _ = await say(Data(#"{"t":"open"}"#.utf8), .text)
-                while let d = await t.piece(), await say(d, .binary) {}
-                c.cancel()
-            }
-            Task {
-                while let (d, isText) = await hear() {
-                    if isText {
-                        isHost.withLock { $0 = true }
-                        if mute, d == Data("ping".utf8) { continue }
-                        _ = await say(Data((d == Data("ping".utf8) ? "pong" : #"{"t":"waiting"}"#).utf8), .text)
-                    } else if !(await t.put(d)) { break }
+                if spoke.withLock({ $0 }) {
+                    rooms.withLock { $0.hosts.append(c) }
+                    var next = await first.value
+                    while let (d, isText) = next, isText {
+                        let isPing = d == Data("ping".utf8)
+                        if !(isPing && mute) { _ = await c.say(Data((isPing ? "pong" : #"{"t":"waiting"}"#).utf8), .text) }
+                        next = await c.hear()
+                    }
+                    rooms.withLock { $0.hosts.removeAll { $0 === c } }
+                    return c.cancel()
                 }
-                t.cancel()
+                let isOpen = Data(#"{"t":"open"}"#.utf8)
+                if let to {
+                    let t = NWConnection.here(to.port)
+                    t.start(queue: .global())
+                    _ = await c.say(isOpen, .text)
+                    Task { while let d = await t.piece(), await c.say(d, .binary) {}; c.cancel() }
+                    var next = await first.value
+                    while let (d, _) = next, await t.put(d) { next = await c.hear() }
+                    return t.cancel()
+                }
+                guard let host = rooms.withLock({ $0.hosts.first }) else { _ = await c.say(Data(), .close, 4001); return }
+                rooms.withLock {
+                    $0.asked.append { h in
+                        @Sendable func pass(_ a: NWConnection, _ early: Heard?, _ b: NWConnection) async {
+                            var next = early
+                            while let (d, isText) = next, !isText, await b.say(d, .binary) { next = await a.hear() }
+                            _ = await b.say(Data(), .close, 4000)
+                        }
+                        Task { _ = await h.say(isOpen, .text); _ = await c.say(isOpen, .text); await pass(h, await h.hear(), c) }
+                        Task { await pass(c, await first.value, h) }
+                    }
+                }
+                _ = await host.say(Data(#"{"t":"call","line":"\#(String(repeating: "0a", count: 16))"}"#.utf8), .text)
             }
         }
         l.start(queue: .global())
@@ -59,6 +76,21 @@ final class FakeRelay: Sendable {
     /// It goes away, with everything that goes through it.
     func cut() { listener.cancel(); open.withLock { $0 }.forEach { $0.forceCancel() } }
     var room: Anywhere { Anywhere(relay: relay, room: String(repeating: "a", count: 64))! }
+}
+private extension NWConnection {
+    func say(_ d: Data, _ o: NWProtocolWebSocket.Opcode, _ code: UInt16? = nil) async -> Bool {
+        let m = NWProtocolWebSocket.Metadata(opcode: o)
+        if let code { m.closeCode = .privateCode(code) }
+        return await withCheckedContinuation { k in send(content: d, contentContext: .init(identifier: "m", metadata: [m]), completion: .contentProcessed { k.resume(returning: $0 == nil) }) }
+    }
+    func hear() async -> FakeRelay.Heard? {
+        await withCheckedContinuation { k in
+            receiveMessage { d, x, _, _ in
+                let o = (x?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata)?.opcode
+                k.resume(returning: o == .text || o == .binary ? (d ?? Data(), o == .text) : nil)
+            }
+        }
+    }
 }
 
 @Suite(.serialized) @MainActor struct MeetingTests {
@@ -281,14 +313,20 @@ final class FakeRelay: Sendable {
 
     // MARK: through the real one
 
-    @Test(.enabled(if: real != nil)) func byCodeAloneThroughTheRealOne() async throws {
+    @Test(.enabled(if: real != nil)) func byCodeAloneThroughTheRealOne() async throws { try await wholeWay(Self.real!, looksAtRooms: true) }
+    /// Both bridges, with something in between that only joins them.
+    @Test func byCodeAloneFromEndToEnd() async throws {
+        let relay = try await FakeRelay(to: nil, joins: true)
+        try await wholeWay(relay.relay, looksAtRooms: false)
+    }
+    private func wholeWay(_ relay: String, looksAtRooms: Bool) async throws {
         let r = try await Rig { $0.meetAgain = [0.2] }
         r.screen.s.withLock { $0.real = true }
-        await r.host.use(MeetingPoint(typed: Self.real!))
+        await r.host.use(MeetingPoint(typed: relay))
         try await r.host.set(anywhere: true)
         #expect(await until { await r.host.status.meeting == .waiting })
-        let all = try mine(Self.real!) { $0.reconnect = 2 }
-        await #expect(throws: Problem.nobodyThere) { _ = try await all.pair(address: "", code: "ABCDEFGHJKMNPQRS") }
+        let all = try mine(relay) { $0.reconnect = 2 }
+        if looksAtRooms { await #expect(throws: Problem.nobodyThere) { _ = try await all.pair(address: "", code: "ABCDEFGHJKMNPQRS") } }
         let code = try await r.host.newCode()
         #expect(code.code.count == 16)
         var c: Computer?
@@ -320,6 +358,17 @@ final class FakeRelay: Sendable {
         try await r.host.turnOff()
         #expect(await until(2) { if case .ended(let w) = s.state { w.contains("turned off") } else { false } })
         #expect(await all.look(id) == .notReached)
+        // on again while the goodbye is still on its way: the new lines are not cut with the old ones
+        try await r.host.turnOn()
+        #expect(await until { await r.host.status.meeting == .waiting })
+        s = await open()
+        let off = Task { try await r.host.turnOff() }
+        #expect(await until { await r.host.status.port == nil })
+        try await r.host.turnOn()
+        try await off.value
+        #expect(await until { await r.host.status.meeting == .waiting })
+        s = await open()
+        await s.close()
         await r.host.stop()
     }
 }
