@@ -123,7 +123,7 @@ public struct ViewWish: Sendable, Equatable {
                 if line != nil { broke = .now }
                 lineGone()
                 if p == .busy { return state = .busy }
-                guard p == .notReached, let broke else { return state = .ended(p.text) }
+                guard [.notReached, .meetingAway].contains(p), let broke else { return state = .ended(p.text) }
                 guard seconds(since: broke) + timing.again < timing.reconnect else { return state = .ended("The line to \(name) broke and did not come back. Is it still on, and in reach?") }
                 state = .again
                 try? await Task.sleep(for: .seconds(timing.again))

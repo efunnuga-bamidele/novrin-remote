@@ -53,9 +53,12 @@ public actor RemoteHost {
     public struct Status: Sendable, Equatable {
         public var isOn = false, port: Int?, problem: Problem?
         public var viewer: ConnectedViewer?, code: OpenCode?
+        /// `anywhere`: the owner wants it. `meeting`: how it stands with the meeting point, nil while nobody waits there.
+        public var anywhere = false, meeting: Meeting?
         public var devices: [Device] = [], past: [PastConnection] = [], wakeTargets: [WakeTarget] = []
         public init() {}
     }
+    public enum Meeting: Sendable, Equatable { case calling, waiting, trouble(Problem) }
     /// What the computer around it has to offer.
     public struct Parts: Sendable {
         let screen: any ScreenSource, input: any InputSink, clipboard: any ClipboardSink, indicator: any Indicator, magic: any MagicSender
@@ -78,7 +81,7 @@ public actor RemoteHost {
         }
         mutating func leave(_ p: Peer) { if let n = all[p] { all[p] = n > 1 ? n - 1 : nil } }
     }
-    private struct Kept: Codable, Sendable { var on = false, devices: [Device] = [], past: [PastConnection] = [], targets: [WakeTarget] = [] }
+    private struct Kept: Codable, Sendable { var on = false, devices: [Device] = [], past: [PastConnection] = [], targets: [WakeTarget] = [], anywhere: Bool? }
     static let mostWaiting = 8, mostStrangers = 4, mostOfOne = 3, perSecond = 4, mostTries = 5, mostPast = 200, mostTargets = 32, mostHelping = 8
 
     public nonisolated let updates: AsyncStream<Status>
@@ -88,10 +91,14 @@ public actor RemoteHost {
     private let store: JSONStore<Kept>, parts: Parts, name: String, port: Int, timing: Timing, onlyThisMac: Bool
     private let allows: @Sendable (Peer) -> Bool, caller: @Sendable (NWEndpoint) -> Peer?
     private var kept = Kept()
-    private var identity: HostIdentity?, listener: NWListener?, problem: Problem?, listening: Int?
+    private var identity: HostIdentity?, listener: NWListener?, problem: Problem?
+    private var listening: Int? { didSet { meet() } }
     /// `wanted`: from `resume` or `turnOn` until `stop`. `failures`: since it listened last.
     private var wanted = false, failures = 0, retry: Task<Void, Never>?
-    private var code: OpenCode?, tries = 0
+    private var code: OpenCode? { didSet { meet() } }
+    private var tries = 0, expiry: Task<Void, Never>?
+    /// For devices that are elsewhere. `standing` waits for paired ones, `coded` for the one with the code.
+    private var place: MeetingPoint?, secret: Secret?, lines = Lines(), standing: Waiter?, coded: (code: String, waiter: Waiter)?, trouble: Problem?
     /// Callers that are not from home are only told so, and never take a place of the others.
     private(set) var waiting = Room(mostWaiting), strangers = Room(mostStrangers)
     private var helping = 0, helped: [UUID: (device: String, channel: Channel)] = [:], recent: [Peer: [ContinuousClock.Instant]] = [:], open: [ObjectIdentifier: Channel] = [:]
@@ -112,6 +119,8 @@ public actor RemoteHost {
     public var status: Status {
         var s = Status()
         (s.isOn, s.port, s.problem, s.viewer, s.code) = (kept.on, listening, problem, viewer, code.flatMap { $0.expires > .now ? $0 : nil })
+        s.anywhere = kept.anywhere == true
+        s.meeting = trouble.map(Meeting.trouble) ?? standing.map { switch $0.state { case .calling: .calling; case .waiting: .waiting; case .trouble(let p): .trouble(p) } }
         (s.devices, s.past, s.wakeTargets) = (kept.devices, kept.past, kept.targets)
         return s
     }
@@ -140,7 +149,9 @@ public actor RemoteHost {
     }
     /// After sleep and when the network changed: when it should listen but does not, it tries at once and not only after the next pause.
     public func again() {
-        guard kept.on, wanted, listener == nil else { return }
+        guard kept.on, wanted else { return }
+        if case .trouble? = standing?.state { leaveRooms(); meet() }
+        guard listener == nil else { return }
         failures = 0
         listen()
         tell()
@@ -151,19 +162,26 @@ public actor RemoteHost {
         retry?.cancel()
         (listener, listening, code, problem, retry, wanted, failures) = (nil, nil, nil, nil, nil, false, 0)
         tell()
+        // who is elsewhere still hears why; turned on again meanwhile, it has new lines
+        let old = lines
+        lines = Lines()
         await current?.end("off")
+        old.stop()
         open.values.forEach { $0.cancel() }
         tell()
     }
     public func disconnect() async { await current?.end("disconnected") }
     public func newCode() throws -> OpenCode {
         guard let identity, let listening else { throw Problem.notAllowed }
-        let new = PairingCode.make()
+        let new = PairingCode.make(waitsAnywhere ? PairingCode.long : PairingCode.short)
         let c = OpenCode(code: new, expires: .now + timing.codeLives, links: (onlyThisMac ? ["127.0.0.1"] : OwnNetwork.addresses()).compactMap { Address(host: $0, port: listening) }.map { PairLink(address: $0, fingerprint: identity.fingerprint, code: new) })
         (code, tries) = (c, 0)
+        expiry?.cancel()
+        expiry = Task { [weak self, timing] in try? await Task.sleep(for: .seconds(timing.codeLives)); if !Task.isCancelled { await self?.expired(new) } }
         tell()
         return c
     }
+    private func expired(_ old: String) { if code?.code == old { cancelCode() } }
     public func cancelCode() { code = nil; tell() }
     public func set(_ rights: Set<Right>, for id: String) async throws {
         guard let i = kept.devices.firstIndex(where: { $0.id == id }) else { return }
@@ -184,6 +202,51 @@ public actor RemoteHost {
     }
     public func removeTarget(_ mac: String) throws { kept.targets.removeAll { $0.mac == mac }; try save() }
     public func send(clipboard text: String) async throws { try await current?.send(clipboard: text) }
+
+    // MARK: from anywhere
+
+    /// Off until the owner turns it on. A code that is shown belongs to the way it was before.
+    public func set(anywhere on: Bool) throws {
+        let before = kept.anywhere
+        kept.anywhere = on
+        do { try save() } catch {
+            // off holds at once, on only when it can be kept
+            if on { kept.anywhere = before; tell(); throw error }
+            (code, trouble) = (nil, nil)
+            throw error
+        }
+        code = nil
+        tell()
+    }
+    /// The meeting point the owner chose. It is kept by `Computers`, because both roles use it.
+    public func use(_ new: MeetingPoint?) {
+        guard new != place else { return }
+        leaveRooms()
+        cutLines()
+        place = new
+        code = nil
+        tell()
+    }
+    private var waitsAnywhere: Bool { kept.anywhere == true && place != nil }
+    /// Waits in the rooms while it is on and listening, and nowhere otherwise.
+    private func meet() {
+        trouble = nil
+        guard kept.anywhere == true else { leaveRooms(); return cutLines() }
+        guard let port = listening else { return leaveRooms() }
+        guard let place else { trouble = .noMeetingPoint; return }
+        do {
+            let mine = try secret ?? Secret.standing(in: store.folder)
+            secret = mine
+            if standing == nil { standing = Waiter(place, mine, port: port, lines: lines, timing: timing) { [weak self] _ in Task { await self?.tell() } } }
+        } catch { trouble = .notSaved }
+        guard coded?.code != code?.code else { return }
+        coded?.waiter.stop()
+        coded = code.flatMap { c in PairingCode.worksAlone(c.code) ? (c.code, Waiter(place, Secret(code: c.code), port: port, lines: lines, timing: timing)) : nil }
+    }
+    private func leaveRooms() { standing?.stop(); coded?.waiter.stop(); (standing, coded) = (nil, nil) }
+    private func cutLines() { lines.stop(); lines = Lines() }
+    /// What devices keep for the time when they are elsewhere.
+    private var whereabouts: Json { waitsAnywhere ? secret.flatMap { s in place.flatMap { Anywhere(relay: $0.relay, room: s.room)?.json } } ?? .null : .null }
 
     // MARK: listening
 
@@ -275,9 +338,9 @@ public actor RemoteHost {
         let device = Device(id: UUID().uuidString.lowercased(), name: cleaned(given, or: "Device"), kind: ["mac", "windows", "linux", "android"].contains(kind) ? kind : "other", rights: [.see, .control], paired: .now, tokenHash: sha256(Data(token.utf8)))
         kept.devices.append(device)
         do { try save() } catch { kept.devices.removeLast(); throw Refusal.trouble }
-        return Message("paired", ["token": .text(token), "device_id": .text(device.id), "host_name": .text(name), "system": "mac", "mac": .texts(OwnNetwork.macs()), "proof": .text(Proof.host(code: open.code, fingerprint: identity.fingerprint, token: token))])
+        return Message("paired", ["token": .text(token), "device_id": .text(device.id), "host_name": .text(name), "system": "mac", "mac": .texts(OwnNetwork.macs()), "anywhere": whereabouts, "proof": .text(Proof.host(code: open.code, fingerprint: identity.fingerprint, token: token))])
     }
-    private func welcome() -> Message { Message("welcome", ["host_name": .text(name), "system": "mac", "mac": .texts(OwnNetwork.macs())]) }
+    private func welcome() -> Message { Message("welcome", ["host_name": .text(name), "system": "mac", "mac": .texts(OwnNetwork.macs()), "anywhere": whereabouts]) }
 
     private func see(_ channel: Channel, _ device: Device, _ hello: Message, _ known: () -> Void) async throws {
         let screens = await parts.screen.screens()

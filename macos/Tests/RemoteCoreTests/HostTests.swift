@@ -62,7 +62,7 @@ final class Rig: Sendable {
     let folder = AppFolder(url: .temporaryDirectory.appendingPathComponent("remote-\(UUID())")), screen = FakeScreen(), input = FakeInput(), notes = Notes()
     let host: RemoteHost, address: Address, fingerprint: String
     /// `from`: the pretended address of each caller, one after another.
-    init(_ change: (inout Timing) -> Void = { _ in }, screen other: (any ScreenSource)? = nil, from: (@Sendable (Int) -> String)? = nil, allows: @escaping @Sendable (Peer) -> Bool = { $0.isHome }) async throws {
+    init(_ change: @Sendable (inout Timing) -> Void = { _ in }, screen other: (any ScreenSource)? = nil, from: (@Sendable (Int) -> String)? = nil, allows: @escaping @Sendable (Peer) -> Bool = { $0.isHome }) async throws {
         let callers = OSAllocatedUnfairLock(initialState: 0)
         var t = Timing()
         change(&t)

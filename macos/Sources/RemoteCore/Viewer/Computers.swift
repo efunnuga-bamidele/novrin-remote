@@ -8,7 +8,10 @@ import Security
 public struct Computer: Codable, Sendable, Equatable, Identifiable {
     public let id: UUID
     public var name: String
-    public var address: Address
+    /// Nil: only through the meeting point.
+    public var address: Address?
+    /// Where it waits for calls from other places, as it said last.
+    public var anywhere: Anywhere?
     public let fingerprint: String
     /// `mac`, `windows`, `linux` or `waker`.
     public var system: String
@@ -60,8 +63,14 @@ public struct KeychainTokens: TokenStore {
     public private(set) var trouble: String?
     /// Computers that need pairing again: `tokenRefused` (it forgot this Mac) or `otherCertificate`.
     public private(set) var problems: [UUID: Problem] = [:]
+    /// Where to meet computers that are elsewhere. This Mac waits there too when it may be reached from anywhere.
+    public private(set) var meeting: MeetingPoint?
+    private struct Place: Codable, Sendable { let address: String }
+    private let places: JSONStore<Place>
     private let store: JSONStore<[Computer]>, tokens: any TokenStore, name: String
     let timing: Timing
+    /// When the meeting point was called for a computer last, and what came of it.
+    private let calls = OSAllocatedUnfairLock<[UUID: (at: ContinuousClock.Instant, answer: Problem?)]>(initialState: [:])
     /// A list that is there but cannot be read must not be written over.
     @ObservationIgnored private var readable = true
 
@@ -69,6 +78,9 @@ public struct KeychainTokens: TokenStore {
     public convenience init(folder: AppFolder, tokens: any TokenStore, name: String) { self.init(folder: folder, tokens: tokens, name: name, timing: Timing()) }
     init(folder: AppFolder, tokens: any TokenStore, name: String, timing: Timing) {
         (store, self.tokens, self.name, self.timing) = (JSONStore(folder: folder, name: "computers.json"), tokens, cleaned(name, or: "Mac"), timing)
+        places = JSONStore(folder: folder, name: "meeting.json")
+        if case .value(let p)? = try? places.load() { meeting = MeetingPoint(typed: p.address) }
+        meeting = meeting ?? MeetingPoint(typed: MeetingPoint.builtIn)
         do {
             switch try store.load() {
             case .value(let l): list = l
@@ -91,20 +103,35 @@ public struct KeychainTokens: TokenStore {
     }
 
     public func pair(_ link: PairLink) async throws -> Computer { try await pair(link.address, pin: link.fingerprint, code: link.code) }
+    /// Nothing typed: the built-in one again.
+    public func setMeeting(_ typed: String) throws {
+        let typed = typed.trimmingCharacters(in: .whitespacesAndNewlines), new = MeetingPoint(typed: typed.isEmpty ? MeetingPoint.builtIn : typed)
+        if !typed.isEmpty, new == nil { throw Problem.badMeetingPoint }
+        do { try places.save(Place(address: typed)) } catch { throw Problem.notSaved }
+        meeting = new
+    }
     /// By hand there is nothing to compare the certificate with; the proofs of both sides hold it.
     public func pair(address typed: String, code: String) async throws -> Computer {
+        if typed.allSatisfy(\.isWhitespace) { return try await pair(alone: code) }
         guard let a = Address(typed: typed) else { throw Problem.badAddress }
         guard let c = PairingCode.normalise(code) else { throw Problem.badCode }
         return try await pair(a, pin: nil, code: c)
     }
-    private func pair(_ address: Address, pin: String?, code: String) async throws -> Computer {
+    /// Through the meeting point: the code says which room the computer waits in.
+    private func pair(alone typed: String) async throws -> Computer {
+        guard let code = PairingCode.normalise(typed) else { throw Problem.badCode }
+        guard PairingCode.worksAlone(code) else { throw Problem.shortCode }
+        guard let meeting else { throw Problem.noMeetingPoint }
+        do { return try await pair(nil, Anywhere(relay: meeting.relay, room: Secret(code: code).room), pin: nil, code: code) } catch Problem.notReached { throw Problem.nobodyThere }
+    }
+    private func pair(_ address: Address?, _ away: Anywhere? = nil, pin: String?, code: String) async throws -> Computer {
         guard readable else { throw Problem.notSaved }
-        let (channel, seen) = try await Channel.dial(address, pin: pin, timeout: timing.connect)
+        let (channel, seen) = try await Channel.reach(address, away, pin: pin, timeout: timing.connect, timing: timing)
         defer { channel.cancel() }
         let a = try await channel.ask(Message("pair", ["v": 1, "name": .text(name), "kind": "mac", "proof": .text(Proof.viewer(code: code, fingerprint: seen, name: name))]), for: "paired", within: timing.connect)
         guard let token = a["token"]?.text, Token.isSound(token), let proof = a["proof"]?.text, same(proof, Proof.host(code: code, fingerprint: seen, token: token)) else { throw Problem.notProven }
         let old = list.first { $0.fingerprint == seen }
-        let new = Computer(id: UUID(), name: old?.name ?? cleaned(a["host_name"]?.text ?? "", or: address.host), address: address, fingerprint: seen, system: Self.system(a), macs: Self.macs(a))
+        let new = Computer(id: UUID(), name: old?.name ?? cleaned(a["host_name"]?.text ?? "", or: address?.host ?? "Computer"), address: address ?? old?.address, anywhere: Anywhere.newest(a, old?.anywhere), fingerprint: seen, system: Self.system(a), macs: Self.macs(a))
         try tokens.save(token, for: new.id)
         do { try save(list.filter { $0.fingerprint != seen } + [new]) } catch { try? tokens.remove(for: new.id); throw error }
         if let old { problems[old.id] = nil; try? tokens.remove(for: old.id) }
@@ -134,24 +161,42 @@ public struct KeychainTokens: TokenStore {
     func greet(_ id: UUID, _ more: KeyValuePairs<String, Json>, timeout: Double, reader: FrameReader = FrameReader()) async throws -> (Channel, Message) {
         do {
             guard let c = self[id] else { throw Problem.tokenRefused }
-            let token = try token(for: id), channel = try await Channel.dial(c.address, pin: c.fingerprint, timeout: timeout, reader: reader).channel
+            let token = try token(for: id), channel = try await Channel.reach(c.address, c.anywhere, pin: c.fingerprint, timeout: timeout, timing: timing, reader: reader).channel
             do {
                 let w = try await channel.ask(Message("hello", ["v": 1, "token": .text(token)]).adding(more), for: "welcome", within: timeout)
                 problems[id] = nil
+                calls.withLock { $0[id]?.answer = nil }
                 let macs = Self.macs(w)
-                try? change(id) { $0.system = Self.system(w); if !macs.isEmpty { $0.macs = macs } }
+                try? change(id) { $0.system = Self.system(w); $0.anywhere = Anywhere.newest(w, $0.anywhere); if !macs.isEmpty { $0.macs = macs } }
                 return (channel, w)
             } catch { channel.cancel(); throw error }
-        } catch { note(error, for: id); throw error }
+        } catch {
+            if let p = error as? Problem, [.notReached, .meetingAway].contains(p) { calls.withLock { $0[id]?.answer = p } }
+            note(error, for: id)
+            throw error
+        }
     }
     /// Whether it answers with its own certificate now; nil when it does. Nothing is said to it.
+    /// Called again and again, it goes to the meeting point only once a minute; until then the last answer from there holds.
     public func look(_ id: UUID) async -> Problem? {
         guard let c = self[id] else { return .notReached }
+        let last = c.anywhere == nil ? nil : calls.withLock { $0[id] }.flatMap { seconds(since: $0.at) < timing.lookAway ? $0 : nil }
+        let called = OSAllocatedUnfairLock(initialState: false)
         do {
-            try await Channel.dial(c.address, pin: c.fingerprint, timeout: timing.helper).channel.cancel()
+            try await Channel.reach(c.address, last == nil ? c.anywhere : nil, pin: c.fingerprint, timeout: timing.helper, timing: timing) { [calls] in
+                called.withLock { $0 = true }
+                calls.withLock { $0[id] = (.now, $0[id]?.answer) }
+            }.channel.cancel()
+            if called.withLock({ $0 }) { calls.withLock { $0[id]?.answer = nil } }
             if problems[id] == .otherCertificate { problems[id] = nil }
             return nil
-        } catch { note(error, for: id); return error as? Problem ?? .notReached }
+        } catch {
+            if let last { return last.answer }
+            let p = error as? Problem ?? .notReached
+            if called.withLock({ $0 }), !Task.isCancelled { calls.withLock { $0[id]?.answer = p } }
+            note(p, for: id)
+            return p
+        }
     }
     func note(_ e: any Error, for id: UUID) { if let p = e as? Problem, [.tokenRefused, .otherCertificate].contains(p), self[id] != nil { problems[id] = p } }
 }
