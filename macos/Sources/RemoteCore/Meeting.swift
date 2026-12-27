@@ -156,7 +156,8 @@ final class Door: Sendable {
         l.stateUpdateHandler = { state in switch state { case .ready: say.yield(true); case .failed, .waiting, .cancelled: say.yield(false); default: break } }
         l.start(queue: DispatchQueue(label: "org.novrin.remote.door"))
         for await ready in states { if !ready { l.cancel(); throw Problem.notReached }; break }
-        guard let port = l.port?.rawValue else { l.cancel(); throw Problem.notReached }
+        // cancelled meanwhile, the loop above ends at once, and the port is still 0
+        guard !Task.isCancelled, let port = l.port?.rawValue, port != 0 else { l.cancel(); throw Problem.notReached }
         (listener, self.port) = (l, Int(port))
     }
     func close() { listener.cancel() }
@@ -174,7 +175,8 @@ extension Channel {
                 do { try await s.opened(within: min(timing.meet, timeout)) } catch { throw s.wasThere ? Problem.notReached : .meetingAway }
                 let door = try await Door(to: s)
                 defer { door.close() }
-                return try await dial(Address(host: "127.0.0.1", port: door.port)!, pin: pin, timeout: timeout, reader: reader)
+                guard let here = Address(host: "127.0.0.1", port: door.port) else { throw Problem.notReached }
+                return try await dial(here, pin: pin, timeout: timeout, reader: reader)
             } catch { s.close(); try Task.checkCancellation(); throw error }
         } onCancel: { s.close() }
     }

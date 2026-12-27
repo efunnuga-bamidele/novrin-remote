@@ -476,6 +476,30 @@ private extension NWConnection {
         #expect(relay.calls.withLock { $0 } == 33)
     }
 
+    // MARK: the bridge
+
+    /// The port is not known yet when the wait for it is cut short.
+    @Test func cancelledWhileTheOneTimePortOpens() async throws {
+        let s = Socket("ws://127.0.0.1:1", "call/x")
+        for n in 0..<200 {
+            let t = Task { try await Door(to: s) }
+            for _ in 0..<n % 8 { await Task.yield() }
+            t.cancel()
+            if case .success(let door) = await t.result { #expect(door.port > 0); door.close() }
+        }
+        // the whole way, right after `open`
+        let r = try await Rig(), relay = try await FakeRelay(to: r.address), room = relay.room, pin = r.fingerprint
+        for n in 0..<60 {
+            let before = relay.passed.withLock { $0.joined }
+            let t = Task { try await Channel.reach(nil, room, pin: pin, timeout: 5, timing: Timing()).channel.cancel() }
+            while relay.passed.withLock({ $0.joined }) == before { await Task.yield() }
+            try await Task.sleep(for: .microseconds(n * 20))
+            t.cancel()
+            _ = await t.result
+        }
+        await r.host.stop()
+    }
+
     // MARK: through the real one
 
     @Test(.enabled(if: real != nil)) func byCodeAloneThroughTheRealOne() async throws { try await wholeWay(Self.real!, looksAtRooms: true) }
