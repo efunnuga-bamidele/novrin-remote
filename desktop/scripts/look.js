@@ -8,8 +8,8 @@ const { standIn, finish, wait } = require("./stand-in");
 
 const folder = path.resolve(process.argv.at(-1)), now = Date.now(), minutes = (n) => now - n * 60000, LONG = "The computer with a really long name in the room upstairs <b>x</b>";
 const computer = (id, name, state, words, more) => ({ id, name, system: "linux", address: `192.168.1.${id}:47600`, state, words, detail: null, canConnect: true, canWake: true, ...more });
-const host = { on: false, wanted: false, name: "Desk at home", port: 47600, fingerprint: "0".repeat(64), addresses: [], pairing: null, devices: [], connected: null, connections: [], cards: [], input: { ready: true, localWins: false, problem: null }, problem: null };
-const base = { host, computers: [], notice: null, session: null, start: { can: true, on: true, trouble: null } };
+const host = { on: false, wanted: false, name: "Desk at home", port: 47600, fingerprint: "0".repeat(64), addresses: [], pairing: null, devices: [], connected: null, connections: [], cards: [], anywhere: { on: false, state: null, words: null }, input: { ready: true, localWins: false, problem: null }, problem: null };
+const base = { host, meeting: { relay: null, key: false, builtIn: false }, computers: [], notice: null, session: null, start: { can: true, on: true, trouble: null } };
 const phone = { id: "p", name: "My phone", kind: "android", rights: ["see", "control", "clipboard"], paired: minutes(9000), seen: minutes(4) }, laptop = { id: "l", name: LONG, kind: "windows", rights: ["see"], paired: minutes(90000), seen: null };
 const full = { ...host, on: true, addresses: ["192.168.1.20", "10.8.0.2"], devices: [phone, laptop], connected: { id: "p", name: phone.name, kind: "android", since: minutes(4) }, cards: [{ name: "Laptop", mac: "aa:bb:cc:dd:ee:01" }],
   connections: [{ device_id: "p", name: phone.name, for: "session", from: minutes(4), seconds: null }, { device_id: "l", name: LONG, for: "session", from: minutes(3000), seconds: 5000 }] };
@@ -45,6 +45,8 @@ finish(async () => {
     hereoff: async () => { await click("#ask-no"); await at("here"); state(base); },
     here: () => state({ ...base, host: full }),
     herecode: async () => { state({ ...base, host: { ...full, connected: null, pairing: { code: "TYAEPH2YF8", shown: "TYAEP-H2YF8", expires: now + 600000, links: full.addresses.map((address) => ({ address, link: `novrinremote://pair?h=${address}&p=47600&f=${"a1".repeat(32)}&c=TYAEPH2YF8` })) } } }); await wait(100); await page("document.querySelector('.shown-code').scrollIntoView()"); },
+    hereanywhere: async () => { state({ ...base, meeting: { relay: "wss://meet.example.org", key: true, builtIn: false }, host: { ...full, connected: null, anywhere: { on: true, state: "waiting", words: "On. Your paired devices can reach this computer from any place." }, pairing: { code: "TYAEPH2YF8KMNPQR", shown: "TYAE-PH2Y-F8KM-NPQR", expires: now + 600000, links: [] } } }); await page("scrollTo(0, 0)"); },
+    hereaddress: () => state({ ...base, host: { ...full, connected: null } }),
     heretrouble: () => state({ ...base, host: { ...full, connected: null, pairing: { code: "TYAEPH2YF8", shown: "TYAEP-H2YF8", expires: now + 600000, links: [{ address: "192.168.1.20", link: `novrinremote://pair?h=192.168.1.20&p=47600&f=${"a1".repeat(32)}&c=TYAEPH2YF8` }] }, input: { ready: false, localWins: false, problem: "Novrin Remote may not use mouse and keyboard on this computer yet, so your devices only see it." } } }),
     remove: async () => { await page("document.querySelector('[data-do=removeDevice]').scrollIntoView()"); await click("[data-do=removeDevice]"); },
     settings: async () => { await click("#ask-no"); await at("settings"); state({ ...base, notice: "A notice from the app stands here." }); },

@@ -1,4 +1,5 @@
 "use strict";
+const { execFile } = require("node:child_process");
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -142,4 +143,8 @@ test("the command for the AppImage has the very rule the package installs", asyn
   const { RULE } = await page("rule.js"), name = "60-novrin-remote.rules";
   const lines = fs.readFileSync(path.join(__dirname, "../linux", name), "utf8").split("\n").filter((line) => line.trim() && !line.startsWith("#"));
   assert.ok(lines.length && lines.every((line) => RULE.includes(`'${line}'`)) && RULE.includes(`/etc/udev/rules.d/${name}`));
+});
+
+test("the page: the switch, a meeting point, a code of 16 characters, and that code alone in the add form", (t, done) => {
+  execFile(process.execPath, [path.join(__dirname, "../scripts/hidden.js"), "../test/page-anywhere.js"], { timeout: 90_000 }, (error, out, wrong) => done(error && new Error(`${out}\n${wrong}`)));
 });
