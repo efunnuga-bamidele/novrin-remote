@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import Observation
+import os
 
 /// Which picture the viewer wants.
 public struct ViewWish: Sendable, Equatable {
@@ -50,6 +51,8 @@ public struct ViewWish: Sendable, Equatable {
     @ObservationIgnored public var present: ((CGImage) async -> Void)?
 
     private let computers: Computers, clipboard: any ClipboardSink, timing: Timing
+    /// When the meeting point was called last.
+    private let called = OSAllocatedUnfairLock<ContinuousClock.Instant?>(initialState: nil)
     @ObservationIgnored private var line: Line?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var turn = 0
@@ -102,7 +105,8 @@ public struct ViewWish: Sendable, Equatable {
             do {
                 let left = broke.map { timing.reconnect - seconds(since: $0) } ?? timing.connect
                 let more: KeyValuePairs<String, Json> = take ? ["codecs": ["jpeg"], "max_side": .int(Canvas.mostSide), "take_over": true] : ["codecs": ["jpeg"], "max_side": .int(Canvas.mostSide)]
-                let (channel, welcome) = try await computers.greet(id, more, timeout: min(timing.connect, max(left, 0.1)), reader: FrameReader(pictures: true, clipboard: true))
+                let callIn = broke == nil ? 0 : called.withLock { $0 }.map { timing.callAgain - seconds(since: $0) } ?? 0
+                let (channel, welcome) = try await computers.greet(id, more, timeout: min(timing.connect, max(left, 0.1)), callIn: callIn, reader: FrameReader(pictures: true, clipboard: true)) { [called] in called.withLock { $0 = .now } }
                 guard mine == turn else { return channel.cancel() }
                 (take, broke) = (false, nil)
                 let l = Line(channel)

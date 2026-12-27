@@ -10,6 +10,8 @@ import Testing
 /// Otherwise nobody is there; with `closing` each call ends at once with that code; `mute`: it never answers a ping.
 final class FakeRelay: Sendable {
     typealias Heard = (Data, isText: Bool)
+    /// From now on nobody is let in.
+    private let shut = OSAllocatedUnfairLock(initialState: false)
     let calls = OSAllocatedUnfairLock(initialState: 0), times = OSAllocatedUnfairLock<[ContinuousClock.Instant]>(initialState: []), relay: String
     private let listener: NWListener, open = OSAllocatedUnfairLock<[NWConnection]>(initialState: [])
     init(to: Address?, closing: UInt16? = nil, mute: Bool = false, joins: Bool = false) async throws {
@@ -20,12 +22,12 @@ final class FakeRelay: Sendable {
         listener = l
         /// `asked`: what to do with the answer of a host that was called; the next one to come is it.
         let rooms = OSAllocatedUnfairLock<(hosts: [NWConnection], asked: [@Sendable (NWConnection) -> Void])>(initialState: ([], []))
-        l.newConnectionHandler = { [calls, times, open] c in
+        l.newConnectionHandler = { [calls, times, open, shut] c in
             calls.withLock { $0 += 1 }
             times.withLock { $0.append(.now) }
             open.withLock { $0.append(c) }
             c.start(queue: .global())
-            if let closing { Task { _ = await c.say(Data(), .close, closing) }; return }
+            if let closing = closing ?? (shut.withLock { $0 } ? 4001 : nil) { Task { _ = await c.say(Data(), .close, closing) }; return }
             guard to != nil || joins else { return }
             if let answered = rooms.withLock({ $0.asked.isEmpty ? nil : $0.asked.removeFirst() }) { return answered(c) }
             let spoke = OSAllocatedUnfairLock(initialState: false)
@@ -74,6 +76,7 @@ final class FakeRelay: Sendable {
     }
     deinit { cut() }
     /// It goes away, with everything that goes through it.
+    func refuse() { shut.withLock { $0 = true }; open.withLock { $0 }.forEach { $0.forceCancel() } }
     func cut() { listener.cancel(); open.withLock { $0 }.forEach { $0.forceCancel() } }
     var room: Anywhere { Anywhere(relay: relay, room: String(repeating: "a", count: 64))! }
 }
@@ -282,6 +285,32 @@ private extension NWConnection {
         #expect(await until(5) { if case .ended(let w) = s.state { w.contains("broke and did not come back") } else { false } }, "\(s.state)")
         #expect(seconds(since: began) < 4)
         #expect(await all.look(c.id) == .meetingAway)
+        await r.host.stop()
+    }
+    @Test func aBrokenLineCallsTheMeetingPointSeldomAndHomeOften() async throws {
+        let r = try await Rig { $0.meetAgain = [60] }, relay = try await FakeRelay(to: r.address), home = try NWListener(using: .tcp, on: .any), knocks = OSAllocatedUnfairLock(initialState: 0)
+        home.newConnectionHandler = { c in knocks.withLock { $0 += 1 }; c.start(queue: .global()); c.cancel() }
+        home.start(queue: .global())
+        r.screen.s.withLock { $0.real = true }
+        await r.host.use(MeetingPoint(typed: relay.relay))
+        try await r.host.set(anywhere: true)
+        #expect(await until { await r.host.status.meeting == .waiting })
+        #expect(Timing().callAgain == 3 && Timing().again == 0.5)
+        let all = try mine(relay.relay) { ($0.reconnect, $0.again, $0.callAgain) = (3.2, 0.2, 1) }
+        let c = try await all.pair(address: "", code: try await r.host.newCode().shown), s = ViewerSession(all, c.id, clipboard: Notes())
+        s.connect()
+        #expect(await until { s.picture != nil }, "\(s.state)")
+        try all.move(c.id, to: "127.0.0.1:\(try #require(home.port).rawValue)")
+        // the line is older than the pause, so the first try calls at once
+        try await Task.sleep(for: .seconds(1.1))
+        let before = relay.times.withLock { $0.count }
+        relay.refuse()
+        #expect(await until(8) { if case .ended = s.state { true } else { false } }, "\(s.state)")
+        let times = Array(relay.times.withLock { $0 }.dropFirst(before)), tries = knocks.withLock { $0 }
+        #expect((2...4).contains(times.count), "\(times.count) calls")
+        #expect(zip(times, times.dropFirst()).allSatisfy { ($1 - $0) / .seconds(1) > 0.9 })
+        #expect(tries >= 8, "\(tries) tries at home")
+        home.cancel()
         await r.host.stop()
     }
     @Test func theMeetingPointIsLeftAlone() async throws {
