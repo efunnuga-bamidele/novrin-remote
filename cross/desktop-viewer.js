@@ -5,18 +5,19 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const desktop = path.join(__dirname, "../desktop");
 const { temporary, until } = require(path.join(desktop, "test/helpers"));
+const { parseRelay } = require(path.join(desktop, "src/meeting/address"));
 const { Viewer } = require(path.join(desktop, "src/viewer"));
 
 const safeStorage = { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => "gnome_libsecret", encryptString: (text) => Buffer.from([...text].reverse().join("")), decryptString: (data) => [...data.toString()].reverse().join("") };
 const relay = process.env.NOVRIN_RELAY, given = process.argv[2];
 (async () => {
-  const viewer = new Viewer({ folder: temporary(), safeStorage, name: "Desk PC", platform: "win32", interfaces: {}, wake: async () => 0, ...(relay && { meeting: { relay, key: "" } }) });
+  const viewer = new Viewer({ folder: temporary(), safeStorage, name: "Desk PC", platform: "win32", interfaces: {}, wake: async () => 0, ...(relay && { meeting: parseRelay(relay) }) });
   const id = await viewer.pair(/^novrinremote:/i.test(given) ? { link: given } : { address: "", code: given }), [computer] = viewer.computers(), session = viewer.connect(id, { view: {}, maxSide: 800 }), pictures = [], texts = [];
   console.log(`paired with ${computer.name} (${computer.system}), ${computer.address}`);
   session.on("picture", (one) => { pictures.push(one); session.drawn(one.id); });
   session.on("clipboard", (one) => texts.push(one));
-  await until(() => session.state().status === "open", "it is open", 8000);
-  await until(() => pictures.length, "a picture", 8000);
+  await until(() => session.state().status === "open", "it is open", relay ? 30_000 : 8000);
+  await until(() => pictures.length, "a picture", relay ? 30_000 : 8000);
   const [{ whole, width, height, parts }] = pictures;
   assert.ok(whole && width <= 800 && height > 0 && parts[0].jpeg[0] === 0xff && parts[0].jpeg[1] === 0xd8, "a whole JPEG");
   console.log(`picture ${width} x ${height}`);
@@ -25,7 +26,7 @@ const relay = process.env.NOVRIN_RELAY, given = process.argv[2];
   session.scroll(0, -3); session.key("KeyA", true); session.key("KeyA", false); session.text("héllo 👋");
   if (session.state().can.clipboard) {
     session.sendClipboard("from the desktop"); session.getClipboard();
-    await until(() => texts.length, "the clipboard", 8000);
+    await until(() => texts.length, "the clipboard", relay ? 30_000 : 8000);
     console.log(`clipboard ${JSON.stringify(texts[0])}`);
   }
   session.key("ShiftLeft", true); // held: the host has to let it go

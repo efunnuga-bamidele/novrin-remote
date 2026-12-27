@@ -13,16 +13,17 @@ const source = Object.assign(new EventEmitter(), {
   screens: () => [{ id: "1", name: "Main", width: 1600, height: 800, main: true, bounds: { x: 0, y: 0, width: 1600, height: 800 } }],
   grab: async ({ whole }) => (whole ? { width: 800, height: 400, whole: true, parts: [{ x: 0, y: 0, w: 800, h: 400, jpeg }] } : null), stop() {},
 });
+const { parseRelay } = require(path.join(desktop, "src/meeting/address"));
 const relay = process.env.NOVRIN_RELAY;
 (async () => {
-  const fake = await fakeHost({ after() {} }, { source, folder: temporary(), ...(relay && { meeting: { relay, key: "" } }) }), { host, sink } = fake;
+  const fake = await fakeHost({ after() {} }, { source, folder: temporary(), ...(relay && { meeting: parseRelay(relay) }) }), { host, sink } = fake;
   sink.did.push = (...what) => { say("did", ...what); return 0; };
   if (relay) host.setAnywhere(true);
   const next = async () => {
     const { code } = host.startPairing();
     say("link", makeLink({ host: "127.0.0.1", port: fake.port, fingerprint: fake.fingerprint, code }));
     if (!relay) return;
-    await until(() => host.state().anywhere.state === "waiting", "it waits at the meeting point", 10_000);
+    await until(() => host.state().anywhere.state === "waiting", "it waits at the meeting point", 40_000);
     await wait(300); // the room of the code too
     say("code", code);
   };
