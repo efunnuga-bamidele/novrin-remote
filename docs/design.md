@@ -15,7 +15,7 @@ Words: the **host** is the computer that is seen; the **viewer** is the device i
 ## Safety, before everything else
 
 1. A host listens only after its owner turned on "Let my devices see this computer" **on that computer**. It is off after installing.
-2. Only callers from the home network or the VPN (loopback, 10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10, fc00::/7, fe80::/10).
+2. Only callers from the home network or the VPN; with "Connect from anywhere", off until the owner turns it on, also paired devices and holders of the code through the meeting point (loopback, 10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10, fc00::/7, fe80::/10).
 3. Only paired devices. Pairing needs a code read from the host's own screen, and the host's owner sees which device was paired.
 4. While somebody is connected the host shows it all the time (menu bar or tray in another colour, and a small panel on top: "My phone sees this screen" with **Disconnect**). There is no hidden or silent mode and no setting for one.
 5. Every device has its own rights: `see`, `control`, `clipboard`. New devices get `see` and `control`; `clipboard` is off. The host enforces them, whatever the viewer asks. While a device is connected its clicks reach the app of the host too: so no pairing code is shown then, and no right is added (the Mac knows such clicks and ignores them in its own windows). `control` still means acting as the person who is signed in there. So a device can reach the files of the app and other programs: give `control` only to devices of your own.
@@ -100,6 +100,43 @@ The waker speaks this same protocol with the same pairing, answers `welcome` wit
 - `welcome` and `state` hold `"input":false` while the device may control but the computer does not let the app (a permission is missing). Without the field it works. `state` is sent again when that changes. The viewer says "This computer does not allow control yet. Allow it there in the settings."
 - After a viewer sends `lock` or `sleep` its input is ignored at once, until the host really is open again.
 - Lines that only wake count in the list of connections, not in the visible sign; at most 8 at once.
+
+## From anywhere (Mac, Windows, Linux)
+
+For computers that are not in the same network and have no VPN. Off until the owner turns on "Connect from anywhere" on the host.
+Both sides call a **meeting point** (`relay/`, a Cloudflare Worker) over `wss`; it joins the two calls and passes bytes on.
+Inside runs the same TLS as at home, with the same certificate check, so the meeting point sees neither pictures nor keys nor tokens.
+It does see the internet addresses of both, when, and how much. Nothing about people is stored there.
+
+**Rooms.** A room is named by 64 lower-case hex digits. Whoever waits in it proves with a secret (43 characters base64url, 32 bytes) that it is theirs:
+room = SHA-256 of the secret's 43 ASCII characters. Room names are never shown or logged by the apps.
+- The *standing room* of a host: a random secret, made once, kept beside the certificate, readable only for the user. Paired devices learn the room, never the secret.
+- The *code room*, only while a code is shown: secret = base64url without padding of HMAC-SHA256(key = the code, `novrin-remote-meet-v1`).
+
+**Codes.** With "Connect from anywhere" on, a code has 16 characters of the same alphabet, shown `ABCD-EFGH-JKMN-PQRS` (80 bits: the meeting point could otherwise guess it from the proof).
+Everything else about codes stays the same, and it also works at home by address or link. Codes of 10 characters are taken only by address or link, never through the meeting point. All viewers accept 10 or 16 characters.
+
+**Calls**, all to `<relay>/v1/...`, WebSocket. Texts are JSON of at most 1 KB, bytes are binary messages of at most 64 KB.
+- `wait/<room>` (host): first message `{"t":"wait","secret":"...","key":"..."}` (`key` only when the meeting point wants one). Answer `{"t":"waiting"}`. Then `{"t":"call","line":"<32 hex>"}` for every caller.
+  A second one with the right secret takes the place of the first. The host sends the text `ping` every 30 s and gets `pong`; none for 75 s, or the end of the line: it calls again after 1, 2, 5, 15, 30, 60 s (the last repeats; +-20 %).
+- `answer/<room>/<line>` (host): takes that call, within 10 s.
+- `call/<room>` (viewer): waits at most 10 s for `{"t":"open"}`. Both sides get it when they are joined; before it nothing may be sent. From then on only binary messages, passed on as they are.
+- When one side ends, the other is ended too. Closing codes: 4001 nobody waits there, 4002 not allowed (wrong secret or key), 4003 too many callers, 4004 replaced, 4000 the other side ended, 4005 broken rules.
+A host takes at most 3 calls that are not joined yet, and 8 lines at once.
+
+**In the apps** each line is a bridge between the WebSocket and a TCP connection on 127.0.0.1: at the host to its own port, at the viewer from a one-time port that takes exactly one connection.
+So the door, the limits, TLS, pairing and sessions are the same code as at home. A bridge stops reading from one side while more than 1 MB waits to leave on the other. It never writes contents anywhere.
+The host waits in its rooms only while it is on and listening. Turning off "Connect from anywhere", or the host, ends the rooms and all lines at once.
+
+**What devices keep.** `paired` and `welcome` hold `"anywhere":{"relay":"wss://...","room":"<64 hex>"}` while it is on, and `"anywhere":null` while it is off; a viewer keeps the newest answer. No field: nothing changes.
+A viewer takes only `wss://` addresses (`ws://` only for 127.0.0.1) without user, password, query and fragment, at most 200 characters.
+It tries the address at home first, and the meeting point as well when that has not worked after 1.5 s (at once when it failed or there is no address); the first line with the right certificate wins, the other ends.
+Pairing with a code and no address goes through the meeting point. Such a computer has no home address; it is shown as "From anywhere".
+
+**The address of the meeting point** is a setting with a built-in default (one constant, may be empty). It is typed as `wss://name` or `name`, for hosts with `#key` behind it when it wants one. The key is never sent to viewers.
+The words for people: "Connect from anywhere", "meeting point". When it cannot be reached: "The meeting point does not answer. Is this computer on the internet?"
+
+Limits: everything goes through the meeting point, also when a straight way would exist, so it is slower than at home. Android cannot do it yet. Waking still needs somebody at home.
 
 ## What each system allows
 
