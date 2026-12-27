@@ -34,6 +34,7 @@ function join(socket, line, over = () => {}) {
   line.on("close", () => finish(false));
   line.on("error", () => finish(false));
   socket.onmessage = ({ data }) => {
+    if (typeof data === "string") return finish(true); // the other side ended
     if (!(data instanceof ArrayBuffer) || data.byteLength > PIECE) return finish(false);
     line.write(Buffer.from(data));
     if (line.writableLength > HELD) finish(false);

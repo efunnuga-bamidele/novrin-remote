@@ -48,14 +48,21 @@ test("two callers at once do not hear each other", async () => {
 });
 test("when one side ends, the other hears it", async () => {
   const room = newRoom(), waiter = await waiting(room), a = await joined(room, waiter), b = await joined(room, waiter);
-  a.viewer.socket.close(); assert.deepEqual(await a.answer.next(), { closed: 4000 });
-  b.answer.socket.close(); assert.deepEqual(await b.viewer.next(), { closed: 4000 });
+  const from = Date.now();
+  a.viewer.socket.close(); assert.deepEqual(await a.answer.next(), { t: "ended" });
+  b.answer.socket.close(); assert.deepEqual(await b.viewer.next(), { t: "ended" });
+  assert.ok(Date.now() - from < 1000, "at once");
 });
 test("nobody waits: says so", async () => { assert.deepEqual(await dial(`call/${newRoom().room}`).next(), { closed: 4001 }); });
 test("only the one with the secret may wait in a room", async () => {
   const room = newRoom(), real = await waiting(room), thief = await host({ secret: newRoom().secret, room: room.room });
   assert.deepEqual(await thief.next(), { closed: 4002 });
   await joined(room, real);
+});
+test("silent ones in the door do not keep the owner out", async () => {
+  const room = newRoom();
+  for (let n = 0; n < 5; n++) await dial(`wait/${room.room}`).opened;
+  await joined(room, await waiting(room));
 });
 test("the owner coming again takes the place; lines go on", async () => {
   const room = newRoom(), first = await waiting(room), line = await joined(room, first), second = await waiting(room);
@@ -83,12 +90,12 @@ test("eight lines, not more", async () => {
 });
 test("broken rules end the line: too early, text, too long", async () => {
   const room = newRoom(), waiter = await waiting(room), early = dial(`call/${room.room}`);
-  await waiter.next(); early.send(Buffer.from("x"));
+  await Promise.all([waiter.next(), early.opened]); early.send(Buffer.from("x"));
   assert.deepEqual(await early.next(), { closed: 4005 });
   for (const bad of ["text", Buffer.alloc(65_537)]) {
     const { viewer, answer } = await joined(room, waiter);
     viewer.send(bad);
-    assert.deepEqual([await viewer.next(), await answer.next()], [{ closed: 4005 }, { closed: 4000 }]);
+    assert.deepEqual([await viewer.next(), await answer.next()], [{ closed: 4005 }, { t: "ended" }]);
   }
 });
 test("ping is answered to who waits", async () => { const room = newRoom(), waiter = await waiting(room); waiter.send("ping"); assert.equal(await waiter.next(), "pong"); });

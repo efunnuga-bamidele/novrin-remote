@@ -33,25 +33,28 @@ export class Room extends DurableObject {
   fetch(request) {
     const [, first, one, , other, called] = PATH.exec(new URL(request.url).pathname), room = one ?? other;
     const { 0: theirs, 1: ours } = new WebSocketPair(), at = Date.now();
-    this.ctx.acceptWebSocket(ours);
-    const refuse = (code) => { ours.serializeAttachment({ role: "over" }); ours.close(code); };
+    // Who is turned away never becomes a socket of the room: one of those cannot be closed before this answer is out.
+    const refuse = (code) => { ours.accept(); ours.close(code); };
+    const take = (what) => { this.ctx.acceptWebSocket(ours); ours.serializeAttachment(what); };
     this.#tidy(at);
     if (first === "wait") {
-      if (this.#all("new").length >= MOST.unanswered) refuse(CLOSE.busy); else ours.serializeAttachment({ role: "new", room, at });
+      const [oldest, ...more] = this.#all("new").sort((a, b) => a.deserializeAttachment().at - b.deserializeAttachment().at);
+      if (more.length + 1 >= MOST.unanswered) this.#end(oldest, CLOSE.busy); // silent ones cannot keep the owner out
+      take({ role: "new", room, at });
     } else if (first === "call") {
       const [host] = this.#all("host"), callers = this.#all("caller").map((each) => each.deserializeAttachment());
       if (!host) refuse(CLOSE.nobody);
       else if (callers.length >= MOST.lines || callers.filter((each) => !each.joined).length >= MOST.unanswered) refuse(CLOSE.busy);
       else {
         const line = hex(crypto.getRandomValues(new Uint8Array(16)));
-        ours.serializeAttachment({ role: "caller", line, joined: false, at });
+        take({ role: "caller", line, joined: false, at });
         host.send(JSON.stringify({ t: "call", line }));
       }
     } else {
       const caller = this.#on(called, "caller"), state = caller?.deserializeAttachment();
       if (!caller || state.joined) refuse(CLOSE.nobody);
       else {
-        ours.serializeAttachment({ role: "answerer", line: called, joined: true, at });
+        take({ role: "answerer", line: called, joined: true, at });
         caller.serializeAttachment({ ...state, joined: true });
         for (const side of [ours, caller]) side.send('{"t":"open"}');
       }
@@ -68,11 +71,14 @@ export class Room extends DurableObject {
   }
   #end(socket, code) { socket.serializeAttachment({ role: "over" }); try { socket.close(code); } catch { /* it is gone already */ } }
 
+  /** The word first: an end started from here can take ten seconds until the other side hears it. */
+  #over(socket) { try { socket.send('{"t":"ended"}'); } catch { /* it is gone already */ } this.#end(socket, CLOSE.ended); }
+
   async webSocketMessage(socket, message) {
     const { role, room, line, joined } = socket.deserializeAttachment() ?? {};
     if (role === "caller" || role === "answerer") {
       const other = this.#on(line, role === "caller" ? "answerer" : "caller");
-      if (!joined || typeof message === "string" || message.byteLength > MOST.bytes) { this.#end(socket, CLOSE.broken); if (other) this.#end(other, CLOSE.ended); }
+      if (!joined || typeof message === "string" || message.byteLength > MOST.bytes) { this.#end(socket, CLOSE.broken); if (other) this.#over(other); }
       else if (other) other.send(message); else this.#end(socket, CLOSE.ended);
     } else if (role === "new") {
       let said = null;
@@ -90,6 +96,6 @@ export class Room extends DurableObject {
     const { role, line } = socket.deserializeAttachment() ?? {};
     this.#end(socket, CLOSE.ended);
     const other = role === "caller" ? this.#on(line, "answerer") : role === "answerer" ? this.#on(line, "caller") : null;
-    if (other) this.#end(other, CLOSE.ended);
+    if (other) this.#over(other);
   }
 }

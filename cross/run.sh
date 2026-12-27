@@ -5,7 +5,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 children=
-trap 'exec 8>&- 9>&-; [ -z "$children" ] || kill $children 2>/dev/null || true; rm -rf "$work"' EXIT
+trap 'exec 7>&- 8>&- 9>&-; [ -z "$children" ] || kill $children 2>/dev/null || true; rm -rf "$work"' EXIT
 link() { # the newest link in file $1, other than $2
   for _ in $(seq 100); do
     new=$(sed -n 's/^link //p' "$1" | tail -1)
@@ -38,6 +38,30 @@ wait $other
 echo "== Windows/Linux sees and controls Windows/Linux"
 second=$(link "$work/host" "$first")
 node "$here/desktop-viewer.js" "$second"
+
+if [ -d "$here/../relay/node_modules" ]; then
+  mkfifo "$work/7"
+  node "$here/../relay/local.js" >"$work/relay" 2>&1 8>&- 9>&- & children="$children $!"
+  for _ in $(seq 100); do grep -q "^meeting point" "$work/relay" && break; sleep 0.1; done
+  relay=$(sed -n 's/^meeting point //p' "$work/relay")
+  [ -n "$relay" ] || { cat "$work/relay"; exit 1; }
+  NOVRIN_RELAY=$relay node "$here/desktop-host.js" <"$work/7" >"$work/far" 2>&1 8>&- 9>&- & children="$children $!"
+  exec 7>"$work/7"
+  code() { for _ in $(seq 150); do new=$(sed -n 's/^code //p' "$work/far" | tail -1); [ -n "$new" ] && [ "$new" != "${1:-}" ] && { echo "$new"; return; }; sleep 0.1; done; echo "No code" >&2; exit 1; }
+  echo "== Through the meeting point: the Mac sees and controls Windows/Linux"
+  one=$(code)
+  env NOVRIN_RELAY="$relay" NOVRIN_CROSS_HOST="$one" sh -c 'swift test --skip-build --filter seesAndControlsTheDesktop' >"$work/mac" 2>&1 && grep -q "with 1 test in" "$work/mac" || { grep -E "✘|error|Test run" "$work/mac"; exit 1; }
+  for each in "did move" "did text héllo 👋" "clipboard from the Mac" "did ShiftLeft up"; do has "$work/far" "$each"; done
+  echo "== Through the meeting point: Windows/Linux sees and controls Windows/Linux"
+  NOVRIN_RELAY=$relay node "$here/desktop-viewer.js" "$(code "$one")"
+  echo "== Through the meeting point: Windows/Linux sees and controls the Mac"
+  rm -f "$work/link"
+  env NOVRIN_RELAY="$relay" NOVRIN_CROSS_FILE="$work/link" swift test --skip-build --filter isSeenAndControlled >"$work/mac" 2>&1 & other=$!
+  for _ in $(seq 200); do [ -s "$work/link" ] && break; sleep 0.1; done
+  NOVRIN_RELAY=$relay node "$here/desktop-viewer.js" "$(cat "$work/link")"
+  wait $other || { grep -E "✘|error|Test run" "$work/mac"; exit 1; }
+  exec 7>&-
+else echo "== The meeting point was left out: run npm install in relay/ first"; fi
 
 echo "== The Mac teaches the waker"
 NOVRIN_CROSS_WAKER=$(link "$work/waker") mac pairsWithTheWakerAndTeachesIt

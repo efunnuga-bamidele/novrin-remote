@@ -10,7 +10,11 @@ import Testing
 
     @Test(.enabled(if: given("NOVRIN_CROSS_HOST") != nil)) func seesAndControlsTheDesktop() async throws {
         let all = mine(), notes = Notes()
-        let c = try await all.pair(try #require(PairLink(Self.given("NOVRIN_CROSS_HOST")!)))
+        // a link at home, or a code alone through the meeting point
+        let how = Self.given("NOVRIN_CROSS_HOST")!
+        if let relay = Self.given("NOVRIN_RELAY") { try all.setMeeting(relay) }
+        let c = if let link = PairLink(how) { try await all.pair(link) } else { try await all.pair(address: "", code: how) }
+        if PairLink(how) == nil { #expect(c.address == nil && c.anywhere != nil) }
         #expect(c.name == "Desk" && c.system == "windows")
         let s = ViewerSession(all, c.id, clipboard: notes)
         s.connect()
@@ -32,7 +36,16 @@ import Testing
         let r = try await Rig()
         r.screen.s.withLock { $0.real = true }
         r.notes.put("from the Mac")
-        try #require(try await r.host.newCode().links.first).text.write(toFile: Self.given("NOVRIN_CROSS_FILE")!, atomically: true, encoding: .utf8)
+        if let relay = Self.given("NOVRIN_RELAY") {
+            await r.host.use(try #require(MeetingPoint(typed: relay)))
+            try await r.host.set(anywhere: true)
+        }
+        let code = try await r.host.newCode()
+        if Self.given("NOVRIN_RELAY") != nil {
+            #expect(await until { await r.host.status.meeting == .waiting })
+            try await Task.sleep(for: .milliseconds(500)) // the room of the code too
+        }
+        try (Self.given("NOVRIN_RELAY") != nil ? code.code : try #require(code.links.first).text).write(toFile: Self.given("NOVRIN_CROSS_FILE")!, atomically: true, encoding: .utf8)
         #expect(await until(45) { await r.host.status.devices.count == 1 })
         try await r.host.set([.see, .control, .clipboard], for: try #require(await r.host.status.devices.first).id)
         #expect(await until(20) { r.input.got.contains(.text("héllo 👋")) })

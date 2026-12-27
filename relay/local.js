@@ -2,9 +2,10 @@
 import { fileURLToPath } from "node:url";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 
+const here = fileURLToPath(new URL("./", import.meta.url));
 export async function start({ port = 0, key = "" } = {}) {
   const place = new Miniflare(convertV4MiniflareOptions({
-    modules: true, scriptPath: fileURLToPath(new URL("src/worker.js", import.meta.url)), compatibilityDate: "2026-09-01", host: "127.0.0.1", port, cf: false,
+    modules: true, modulesRoot: here, scriptPath: `${here}src/worker.js`, compatibilityDate: "2026-09-01", host: "127.0.0.1", port, cf: false,
     durableObjects: { ROOMS: { className: "Room", useSQLite: true } }, bindings: { KEY: key },
   }));
   const url = await place.ready;

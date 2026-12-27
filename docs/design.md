@@ -110,7 +110,9 @@ It does see the internet addresses of both, when, and how much. Nothing about pe
 
 **Rooms.** A room is named by 64 lower-case hex digits. Whoever waits in it proves with a secret (43 characters base64url, 32 bytes) that it is theirs:
 room = SHA-256 of the secret's 43 ASCII characters. Room names are never shown or logged by the apps.
-- The *standing room* of a host: a random secret, made once, kept beside the certificate, readable only for the user. Paired devices learn the room, never the secret.
+- The *room of a device*: every paired device has its own, so one that was removed can no longer call or get in the way of the others. Its secret = base64url without padding of
+  HMAC-SHA256(key = the 43 characters of the host's own secret, `novrin-remote-device-v1|<device id>`). The host's own secret is random, made once, kept beside the certificate, readable only for the user. The device learns its room, never a secret.
+  The host waits in the rooms of all its devices (the 16 seen last, when there are more). Removing a device ends its room and its lines at once.
 - The *code room*, only while a code is shown: secret = base64url without padding of HMAC-SHA256(key = the code, `novrin-remote-meet-v1`).
 
 **Codes.** With "Connect from anywhere" on, a code has 16 characters of the same alphabet, shown `ABCD-EFGH-JKMN-PQRS` (80 bits: the meeting point could otherwise guess it from the proof).
@@ -121,11 +123,12 @@ Everything else about codes stays the same, and it also works at home by address
   A second one with the right secret takes the place of the first. The host sends the text `ping` every 30 s and gets `pong`; none for 75 s, or the end of the line: it calls again after 1, 2, 5, 15, 30, 60 s (the last repeats; +-20 %).
 - `answer/<room>/<line>` (host): takes that call, within 10 s.
 - `call/<room>` (viewer): waits at most 10 s for `{"t":"open"}`. Both sides get it when they are joined; before it nothing may be sent. From then on only binary messages, passed on as they are.
-- When one side ends, the other is ended too. Closing codes: 4001 nobody waits there, 4002 not allowed (wrong secret or key), 4003 too many callers, 4004 replaced, 4000 the other side ended, 4005 broken rules.
-A host takes at most 3 calls that are not joined yet, and 8 lines at once.
+- When one side ends, the other is ended too. The other side first gets the text `{"t":"ended"}`, because the end itself can take ten seconds to arrive; any text after `open` ends the line. Closing codes: 4001 nobody waits there, 4002 not allowed (wrong secret or key), 4003 too many callers, 4004 replaced, 4000 the other side ended, 4005 broken rules.
+A host takes at most 3 calls that are not joined yet, 8 lines at once, and 30 calls a minute in one room; what goes beyond gets no answer.
 
 **In the apps** each line is a bridge between the WebSocket and a TCP connection on 127.0.0.1: at the host to its own port, at the viewer from a one-time port that takes exactly one connection.
 So the door, the limits, TLS, pairing and sessions are the same code as at home. A bridge stops reading from one side while more than 1 MB waits to leave on the other. It never writes contents anywhere.
+Every message counts against the meeting point's daily limit, so a bridge gathers: after the first bytes it waits 10 ms for more, or until a message is full. What comes together with `open` is passed on too, never lost.
 The host waits in its rooms only while it is on and listening. Turning off "Connect from anywhere", or the host, ends the rooms and all lines at once.
 
 **What devices keep.** `paired` and `welcome` hold `"anywhere":{"relay":"wss://...","room":"<64 hex>"}` while it is on, and `"anywhere":null` while it is off; a viewer keeps the newest answer. No field: nothing changes.

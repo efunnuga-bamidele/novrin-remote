@@ -34,7 +34,7 @@ class PairingTest {
     }
 
     @Test fun codes(): Unit {
-        for ((typed, code) in listOf("oil00-oil00" to "0110001100", " 7K3QM – X9T2B\n" to c, "7k3qmx9t2" to null, "7k3qmx9t2bb" to null, "7k3qm-x9t2u" to null, "" to null))
+        for ((typed, code) in listOf("oil00-oil00" to "0110001100", " 7K3QM – X9T2B\n" to c, "7k3qmx9t2" to null, "7k3qmx9t2bb" to null, "7k3qm-x9t2u" to null, "7k3q-mx9t-2bcd-efgh" to "7K3QMX9T2BCDEFGH", "7k3q-mx9t-2bcd" to null, "" to null))
             assertEquals(code, PairingCode.normalise(typed), typed)
     }
 

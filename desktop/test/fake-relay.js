@@ -61,13 +61,14 @@ async function startRelay({ port = 0, key = "" } = {}) {
     if (!rooms.has(room)) rooms.set(room, new Set());
     const here = rooms.get(room), at = Date.now(), all = (role) => [...here].filter((one) => one.peer.open && one.role === role), on = (line, role) => all(role).find((one) => one.line === line);
     const end = (one, code) => { one.role = "over"; here.delete(one); one.peer.close(code); };
+    const over = (one) => { one.peer.send('{"t":"ended"}'); end(one, CLOSE.ended); };
     const across = () => (me.role === "caller" ? on(me.line, "answerer") : me.role === "answerer" ? on(me.line, "caller") : null);
     const me = { role: "over", peer: null };
     const message = (said) => {
       if (said === "ping") return me.peer.send("pong");
       if (me.role === "caller" || me.role === "answerer") {
         const other = across();
-        if (!me.joined || typeof said === "string" || said.length > MOST.bytes) { end(me, CLOSE.broken); if (other) end(other, CLOSE.ended); } else if (other) other.peer.send(said); else end(me, CLOSE.ended);
+        if (!me.joined || typeof said === "string" || said.length > MOST.bytes) { end(me, CLOSE.broken); if (other) over(other); } else if (other) other.peer.send(said); else end(me, CLOSE.ended);
       } else if (me.role === "new") {
         let told = null;
         try { if (typeof said === "string" && said.length <= MOST.text) told = JSON.parse(said); } catch { /* not ours */ }
@@ -77,7 +78,7 @@ async function startRelay({ port = 0, key = "" } = {}) {
         me.peer.send('{"t":"waiting"}');
       } else if (me.role === "host") end(me, CLOSE.broken);
     };
-    me.peer = new Peer(socket, { message, closed() { const other = across(); me.role = "over"; here.delete(me); if (other) end(other, CLOSE.ended); } });
+    me.peer = new Peer(socket, { message, closed() { const other = across(); me.role = "over"; here.delete(me); if (other) over(other); } });
     for (const one of [...all("new"), ...all("caller")]) if (!one.joined && at - one.at > MOST.answer) end(one, CLOSE.nobody);
     here.add(me);
     if (kind === "wait") {

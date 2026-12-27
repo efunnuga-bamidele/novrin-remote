@@ -17,7 +17,7 @@ internal fun oneLine(name: String): String? {
 }
 
 object PairingCode {
-    /** The ten characters in capitals; case, spaces and dashes do not matter, and O, I and L are read as digits. */
+    /** The ten characters in capitals, or sixteen from a computer that can be reached from anywhere; case, spaces and dashes do not matter, and O, I and L are read as digits. */
     fun normalise(typed: String): String? {
         val code = StringBuilder()
         for (c in typed) {
@@ -25,7 +25,7 @@ object PairingCode {
             if (c.code > 127) return null
             code.append(when (val u = c.uppercaseChar()) { 'O' -> '0'; 'I', 'L' -> '1'; else -> u })
         }
-        return code.toString().takeIf { it.length == 10 && it.all { c -> c in "0123456789ABCDEFGHJKMNPQRSTVWXYZ" } }
+        return code.toString().takeIf { it.length in listOf(10, 16) && it.all { c -> c in "0123456789ABCDEFGHJKMNPQRSTVWXYZ" } }
     }
 }
 
