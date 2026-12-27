@@ -61,10 +61,13 @@ struct Secret: Codable, Sendable, Equatable {
     var room: String { sha256(Data(secret.utf8)) }
     static func isHex(_ s: String) -> Bool { s.utf8.allSatisfy { (0x30...0x39).contains($0) || (0x61...0x66).contains($0) } }
     /// The room for as long as this code is shown.
-    init(code: String) { secret = Token.text(Data(HMAC<SHA256>.authenticationCode(for: Data("novrin-remote-meet-v1".utf8), using: SymmetricKey(data: Data(code.utf8))))) }
+    init(code: String) { self.init(key: code, "novrin-remote-meet-v1") }
+    /// The room of one paired device. The device learns the room, never this.
+    init(of host: Secret, device id: String) { self.init(key: host.secret, "novrin-remote-device-v1|\(id)") }
+    private init(key: String, _ text: String) { secret = Token.text(Data(HMAC<SHA256>.authenticationCode(for: Data(text.utf8), using: SymmetricKey(data: Data(key.utf8))))) }
     private init(_ s: String) { secret = s }
-    /// The standing room: made once, kept beside the certificate.
-    static func standing(in folder: AppFolder) throws -> Secret {
+    /// The host's own, from which those of the devices come: made once, kept beside the certificate.
+    static func own(in folder: AppFolder) throws -> Secret {
         let store = JSONStore<Secret>(folder: folder, name: "room.json")
         if case .value(let s) = try store.load(), s.secret.utf8.count == 43, Token.isSound(s.secret) { return s }
         let new = Secret(Token.make())
@@ -222,40 +225,48 @@ extension Channel {
 
 /// The calls a host has taken. They outlive the room they came through: the answer to a code ends its room.
 final class Lines: Sendable {
-    static let most = 8, mostJoining = 3
-    private struct S { var tasks: [UUID: Task<Void, Never>] = [:], joining = 0, over = false }
+    static let most = 8, mostJoining = 3, perMinute = 30
+    private struct Line { let room: String, task: Task<Void, Never>; var isJoined = false }
+    /// `closed`: rooms of devices that were removed. `answered`: when, in each room, during the last minute.
+    private struct S { var all: [UUID: Line] = [:], over = false, closed: Set<String> = [], answered: [String: [ContinuousClock.Instant]] = [:] }
     private let state = OSAllocatedUnfairLock(initialState: S())
-    var count: Int { state.withLock { $0.tasks.count } }
+    var count: Int { state.withLock { $0.all.count } }
 
     /// Whoever is one too many is not answered.
-    func take(_ relay: String, _ room: String, _ line: String, port: Int, timing: Timing) {
+    func take(_ relay: String, _ room: String, _ line: String, port: Int, timing: Timing, now: ContinuousClock.Instant = .now) {
         state.withLock { s in
-            guard !s.over, s.tasks.count < Self.most, s.joining < Self.mostJoining else { return }
+            s.answered = s.answered.compactMapValues { t in let left = t.filter { now - $0 < .seconds(60) }; return left.isEmpty ? nil : left }
+            guard !s.over, !s.closed.contains(room), s.all.count < Self.most, s.all.values.count(where: { !$0.isJoined }) < Self.mostJoining, s.answered[room, default: []].count < Self.perMinute else { return }
+            s.answered[room, default: []].append(now)
             let id = UUID()
-            s.joining += 1
-            s.tasks[id] = Task {
+            s.all[id] = Line(room: room, task: Task {
                 let call = Socket(relay, "answer/\(room)/\(line)")
                 await withTaskCancellationHandler {
-                    let isOpen = (try? await call.opened(within: timing.meet)) != nil
-                    state.withLock { $0.joining -= 1 }
-                    if isOpen, !Task.isCancelled { await bridge(call, .here(port)) }
+                    if (try? await call.opened(within: timing.meet)) != nil, !Task.isCancelled {
+                        state.withLock { $0.all[id]?.isJoined = true }
+                        await bridge(call, .here(port))
+                    }
                     call.close()
                 } onCancel: { call.close() }
-                state.withLock { $0.tasks[id] = nil }
-            }
+                state.withLock { $0.all[id] = nil }
+            })
         }
     }
-    func stop() { state.withLock { s in s.over = true; return Array(s.tasks.values) }.forEach { $0.cancel() } }
+    func stop() { state.withLock { s in s.over = true; return s.all.values.map(\.task) }.forEach { $0.cancel() } }
+    /// Nobody comes in through this room any more. `joined`: those who already did are cut off too.
+    func close(_ room: String, joined: Bool) {
+        state.withLock { s in s.closed.insert(room); return s.all.values.filter { $0.room == room && (joined || !$0.isJoined) }.map(\.task) }.forEach { $0.cancel() }
+    }
 }
 
 /// Waits in one room of the meeting point, again and again, until it is stopped.
 final class Waiter: Sendable {
     enum State: Sendable, Equatable { case calling, waiting, trouble(Problem) }
-    private let place: MeetingPoint, secret: Secret, port: Int, lines: Lines, timing: Timing, changed: @Sendable (Waiter) -> Void
+    private let place: MeetingPoint, secret: Secret, port: Int, lines: Lines, timing: Timing, changed: @Sendable () -> Void
     private let now = OSAllocatedUnfairLock(initialState: State.calling), task = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
     var state: State { now.withLock { $0 } }
 
-    init(_ place: MeetingPoint, _ secret: Secret, port: Int, lines: Lines, timing: Timing, changed: @escaping @Sendable (Waiter) -> Void = { _ in }) {
+    init(_ place: MeetingPoint, _ secret: Secret, port: Int, lines: Lines, timing: Timing, changed: @escaping @Sendable () -> Void = {}) {
         (self.place, self.secret, self.port, self.lines, self.timing, self.changed) = (place, secret, port, lines, timing, changed)
         task.withLock { $0 = Task { await self.run() } }
     }
@@ -275,7 +286,7 @@ final class Waiter: Sendable {
             failures += 1
         }
     }
-    private func say(_ s: State) { now.withLock { $0 = s }; changed(self) }
+    private func say(_ s: State) { now.withLock { $0 = s }; changed() }
 
     /// One call, until it ends.
     private func once() async -> (waited: Bool, why: Problem) {

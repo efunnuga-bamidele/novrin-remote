@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Network
 import NovrinKit
@@ -5,69 +6,120 @@ import os
 @testable import RemoteCore
 import Testing
 
-/// Stands for a meeting point, without looking at rooms. Whoever speaks first is a host and waits; everybody else is a
-/// viewer. It is joined with `to` at once or, with `joins`, with a host that waits here, as by the real one.
-/// Otherwise nobody is there; with `closing` each call ends at once with that code; `mute`: it never answers a ping.
-final class FakeRelay: Sendable {
+/// One WebSocket as a server sees it, by hand: so its path is known, and several messages can go in one packet.
+final class Wire: Sendable {
     typealias Heard = (Data, isText: Bool)
+    private let c: NWConnection, rest = OSAllocatedUnfairLock(initialState: Data())
+    init(_ c: NWConnection) { self.c = c }
+    static func frame(_ d: Data, _ op: UInt8) -> Data {
+        let n = d.count
+        return Data([0x80 | op] + (n < 126 ? [UInt8(n)] : n < 65_536 ? [126, UInt8(n >> 8), UInt8(n & 255)] : [127] + (0..<8).map { UInt8(n >> (56 - 8 * $0) & 255) })) + d
+    }
+    static func text(_ s: String) -> Data { frame(Data(s.utf8), 1) }
+    /// Its path. `more` goes out together with the answer.
+    func shake(_ more: Data = Data()) async -> String? {
+        var head = Data()
+        while !head.suffix(4).elementsEqual(Data("\r\n\r\n".utf8)) { guard let b = await take(1) else { return nil }; head += b }
+        let lines = String(decoding: head, as: UTF8.self).components(separatedBy: "\r\n")
+        guard let key = lines.first(where: { $0.lowercased().hasPrefix("sec-websocket-key:") })?.split(separator: " ").last else { return nil }
+        let proof = Data(Insecure.SHA1.hash(data: Data("\(key)258EAFA5-E914-47DA-95CA-C5AB0DC85B11".utf8))).base64EncodedString()
+        _ = await c.put(Data("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(proof)\r\n\r\n".utf8) + more)
+        return lines[0].split(separator: " ").dropFirst().first.map(String.init)
+    }
+    private func take(_ n: Int) async -> Data? {
+        while rest.withLock({ $0.count }) < n { guard let d = await c.piece() else { return nil }; rest.withLock { $0 += d } }
+        return rest.withLock { r in defer { r = Data(r.dropFirst(n)) }; return Data(r.prefix(n)) }
+    }
+    /// Nil at the end.
+    func hear() async -> Heard? {
+        while true {
+            guard let h = await take(2) else { return nil }
+            var n = Int(h[1] & 127)
+            if n > 125 { guard let l = await take(n == 126 ? 2 : 8) else { return nil }; n = l.reduce(0) { $0 << 8 | Int($1) } }
+            guard let mask = await take(4), let d = await take(n) else { return nil }
+            switch h[0] & 15 {
+            case 1, 2: return (Data(zip(d, 0...).map { $0 ^ mask[$1 & 3] }), h[0] & 15 == 1)
+            case 8: return nil
+            default: continue
+            }
+        }
+    }
+    func put(_ d: Data) async -> Bool { await c.put(d) }
+    func say(_ s: String) async { _ = await put(Self.text(s)) }
+    func close(_ code: UInt16) async { _ = await put(Self.frame(Data([UInt8(code >> 8), UInt8(code & 255)]), 8)); try? await Task.sleep(for: .milliseconds(50)); c.cancel() }
+}
+
+/// Stands for a meeting point. With `joins` it joins callers with the host that waits in their room, as the real one does;
+/// with `to` it joins every caller with that address at once. Otherwise it stays silent; with `closing` each call ends at
+/// once with that code; `mute`: it never answers a ping.
+final class FakeRelay: Sendable {
     /// From now on nobody is let in.
     private let shut = OSAllocatedUnfairLock(initialState: false)
     let calls = OSAllocatedUnfairLock(initialState: 0), times = OSAllocatedUnfairLock<[ContinuousClock.Instant]>(initialState: []), relay: String
+    /// How many messages went from hosts and from viewers, and how often two were joined.
+    let passed = OSAllocatedUnfairLock(initialState: (hosts: 0, viewers: 0, joined: 0))
+    private let rooms = OSAllocatedUnfairLock<(hosts: [String: Wire], asked: [String: @Sendable (Wire) -> Void])>(initialState: ([:], [:]))
+    /// Where somebody waits.
+    var waited: Set<String> { rooms.withLock { Set($0.hosts.keys) } }
     private let listener: NWListener, open = OSAllocatedUnfairLock<[NWConnection]>(initialState: [])
     init(to: Address?, closing: UInt16? = nil, mute: Bool = false, joins: Bool = false) async throws {
         let p = NWParameters.tcp
-        p.defaultProtocolStack.applicationProtocols.insert(NWProtocolWebSocket.Options(), at: 0)
         p.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
-        let l = try NWListener(using: p)
+        let l = try NWListener(using: p), opened = #"{"t":"open"}"#
         listener = l
-        /// `asked`: what to do with the answer of a host that was called; the next one to come is it.
-        let rooms = OSAllocatedUnfairLock<(hosts: [NWConnection], asked: [@Sendable (NWConnection) -> Void])>(initialState: ([], []))
-        l.newConnectionHandler = { [calls, times, open, shut] c in
+        l.newConnectionHandler = { [calls, times, open, shut, rooms, passed] c in
             calls.withLock { $0 += 1 }
             times.withLock { $0.append(.now) }
             open.withLock { $0.append(c) }
             c.start(queue: .global())
-            if let closing = closing ?? (shut.withLock { $0 } ? 4001 : nil) { Task { _ = await c.say(Data(), .close, closing) }; return }
-            guard to != nil || joins else { return }
-            if let answered = rooms.withLock({ $0.asked.isEmpty ? nil : $0.asked.removeFirst() }) { return answered(c) }
-            let spoke = OSAllocatedUnfairLock(initialState: false)
-            let first = Task { let h = await c.hear(); spoke.withLock { $0 = true }; return h }
             Task {
-                try? await Task.sleep(for: .milliseconds(200))
-                if spoke.withLock({ $0 }) {
-                    rooms.withLock { $0.hosts.append(c) }
-                    var next = await first.value
-                    while let (d, isText) = next, isText {
-                        let isPing = d == Data("ping".utf8)
-                        if !(isPing && mute) { _ = await c.say(Data((isPing ? "pong" : #"{"t":"waiting"}"#).utf8), .text) }
-                        next = await c.hear()
+                let w = Wire(c)
+                guard let path = await w.shake()?.split(separator: "/").map(String.init), path.count > 2 else { return c.cancel() }
+                if let closing = closing ?? (shut.withLock { $0 } ? 4001 : nil) { return await w.close(closing) }
+                guard to != nil || joins else { return }
+                let room = path[2]
+                switch path[1] {
+                case "wait":
+                    guard let (d, _) = await w.hear(), let secret = try? Message(json: d)["secret"]?.text, sha256(Data(secret.utf8)) == room else { return await w.close(4002) }
+                    rooms.withLock { $0.hosts[room] = w }
+                    await w.say(#"{"t":"waiting"}"#)
+                    while let (d, isText) = await w.hear(), isText { if d == Data("ping".utf8), !mute { await w.say("pong") } }
+                    rooms.withLock { if $0.hosts[room] === w { $0.hosts[room] = nil } }
+                    c.cancel()
+                case "answer":
+                    guard let join = rooms.withLock({ $0.asked.removeValue(forKey: path.last!) }) else { return await w.close(4001) }
+                    join(w)
+                default:
+                    if let to {
+                        let t = NWConnection.here(to.port)
+                        t.start(queue: .global())
+                        passed.withLock { $0.joined += 1 }
+                        await w.say(opened)
+                        Task { while let d = await t.piece(), await w.put(Wire.frame(d, 2)) {}; c.cancel() }
+                        while let (d, _) = await w.hear(), await t.put(d) {}
+                        return t.cancel()
                     }
-                    rooms.withLock { $0.hosts.removeAll { $0 === c } }
-                    return c.cancel()
-                }
-                let isOpen = Data(#"{"t":"open"}"#.utf8)
-                if let to {
-                    let t = NWConnection.here(to.port)
-                    t.start(queue: .global())
-                    _ = await c.say(isOpen, .text)
-                    Task { while let d = await t.piece(), await c.say(d, .binary) {}; c.cancel() }
-                    var next = await first.value
-                    while let (d, _) = next, await t.put(d) { next = await c.hear() }
-                    return t.cancel()
-                }
-                guard let host = rooms.withLock({ $0.hosts.first }) else { _ = await c.say(Data(), .close, 4001); return }
-                rooms.withLock {
-                    $0.asked.append { h in
-                        @Sendable func pass(_ a: NWConnection, _ early: Heard?, _ b: NWConnection) async {
-                            var next = early
-                            while let (d, isText) = next, !isText, await b.say(d, .binary) { next = await a.hear() }
-                            _ = await b.say(Data(), .close, 4000)
+                    guard let host = rooms.withLock({ $0.hosts[room] }) else { return await w.close(4001) }
+                    let line = UUID().uuidString.lowercased().replacing("-", with: "")
+                    @Sendable func pass(_ a: Wire, _ b: Wire, _ count: @Sendable () -> Void) async {
+                        while let (d, isText) = await a.hear(), !isText { count(); guard await b.put(Wire.frame(d, 2)) else { break } }
+                        await b.say(#"{"t":"ended"}"#)
+                        await b.close(4000)
+                    }
+                    rooms.withLock {
+                        $0.asked[line] = { h in
+                            Task {
+                                passed.withLock { $0.joined += 1 }
+                                await h.say(opened)
+                                await w.say(opened)
+                                async let one: Void = pass(h, w) { passed.withLock { $0.hosts += 1 } }
+                                await pass(w, h) { passed.withLock { $0.viewers += 1 } }
+                                await one
+                            }
                         }
-                        Task { _ = await h.say(isOpen, .text); _ = await c.say(isOpen, .text); await pass(h, await h.hear(), c) }
-                        Task { await pass(c, await first.value, h) }
                     }
+                    await host.say(#"{"t":"call","line":"\#(line)"}"#)
                 }
-                _ = await host.say(Data(#"{"t":"call","line":"\#(String(repeating: "0a", count: 16))"}"#.utf8), .text)
             }
         }
         l.start(queue: .global())
@@ -80,20 +132,24 @@ final class FakeRelay: Sendable {
     func cut() { listener.cancel(); open.withLock { $0 }.forEach { $0.forceCancel() } }
     var room: Anywhere { Anywhere(relay: relay, room: String(repeating: "a", count: 64))! }
 }
+/// A port of this Mac where a test does what it wants with each connection.
+final class Port: Sendable {
+    private let listener: NWListener
+    let port: Int
+    init(_ came: @escaping @Sendable (NWConnection) async -> Void) async throws {
+        let p = NWParameters.tcp
+        p.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let l = try NWListener(using: p)
+        l.newConnectionHandler = { c in c.start(queue: .global()); Task { await came(c) } }
+        l.start(queue: .global())
+        _ = await until { l.port.map { $0.rawValue != 0 } ?? false }
+        (listener, port) = (l, Int(try #require(l.port).rawValue))
+    }
+    deinit { listener.cancel() }
+}
 private extension NWConnection {
-    func say(_ d: Data, _ o: NWProtocolWebSocket.Opcode, _ code: UInt16? = nil) async -> Bool {
-        let m = NWProtocolWebSocket.Metadata(opcode: o)
-        if let code { m.closeCode = .privateCode(code) }
-        return await withCheckedContinuation { k in send(content: d, contentContext: .init(identifier: "m", metadata: [m]), completion: .contentProcessed { k.resume(returning: $0 == nil) }) }
-    }
-    func hear() async -> FakeRelay.Heard? {
-        await withCheckedContinuation { k in
-            receiveMessage { d, x, _, _ in
-                let o = (x?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata)?.opcode
-                k.resume(returning: o == .text || o == .binary ? (d ?? Data(), o == .text) : nil)
-            }
-        }
-    }
+    /// Everything until the end, or until there is this much.
+    func all(_ most: Int = .max) async -> Data { var got = Data(); while got.count < most, let d = await piece() { got += d }; return got }
 }
 
 @Suite(.serialized) @MainActor struct MeetingTests {
@@ -116,6 +172,9 @@ private extension NWConnection {
     @Test func roomsAndCodesComeOutExactly() throws {
         let s = Secret(code: "ABCDEFGHJKMNPQRS")
         #expect(s.secret == "beu5hQ9gtUOga_GK4oVbOg4SJdyRut2nktEdamymSbI" && s.room == "f157a6272faad42d1c3a7eb27045455f759662f71898c69ebb9c3ce2aaf0612c")
+        // the host's own secret is any 43 characters; here those from above
+        let d = Secret(of: s, device: "device-1")
+        #expect(d.secret == "iWq3eG-di0KNbsglKUARJg0rGjvINoEXRDQuwD7TiIE" && d.room == "eebe2d6eb9c09f8cc48d4b01a9d2a3443dbe7b6543acbde8cb21ccea72d98262")
         #expect(PairingCode.normalise("abcd-efgh-jkmn-pqrs") == "ABCDEFGHJKMNPQRS" && PairingCode.shown("ABCDEFGHJKMNPQRS") == "ABCD-EFGH-JKMN-PQRS" && PairingCode.shown("ABCDEFGHJK") == "ABCDE-FGHJK")
         #expect(PairingCode.normalise("ABCDEFGHJKMNP") == nil && PairingCode.make(16).count == 16)
         #expect([0, 1, 5, 9].map { Waiter.pause($0, Timing().meetAgain, by: 1) } == [1, 2, 60, 60])
@@ -227,15 +286,16 @@ private extension NWConnection {
         let empty = try await FakeRelay(to: nil, closing: 4001), all = try mine(empty.relay), began = ContinuousClock.now
         await #expect(throws: Problem.nobodyThere) { _ = try await all.pair(address: "", code: "ABCDEFGHJKMNPQRS") }
         #expect(seconds(since: began) < 2)
-        // a host has two rooms and up to eight lines at the same meeting point
-        let r = try await Rig(), relay = try await FakeRelay(to: r.address), many = (0..<12).map { _ in Socket(relay.relay, "call/x") }
-        #expect(await until(5) { relay.calls.withLock { $0 } == 12 }, "\(relay.calls.withLock { $0 })")
+        // a host has seventeen rooms and up to eight lines at the same meeting point, and this Mac may look at others
+        let r = try await Rig(), relay = try await FakeRelay(to: r.address), many = (0..<26).map { _ in Socket(relay.relay, "call/x") }
+        #expect(await until(5) { relay.calls.withLock { $0 } == 26 }, "\(relay.calls.withLock { $0 })")
         many.forEach { $0.close() }
         await r.host.stop()
     }
     @Test func theHostComesBackLaterAndLater() async throws {
         let refusing = try await FakeRelay(to: nil, closing: 4002), r = try await Rig { $0.meetAgain = [0.2, 0.6, 1.5, 30] }
         await r.host.use(MeetingPoint(typed: refusing.relay))
+        _ = try await r.paired()
         try await r.host.set(anywhere: true)
         #expect(await until(8) { refusing.times.withLock { $0.count } == 4 })
         #expect(await r.host.status.meeting == .trouble(.meetingRefused))
@@ -340,6 +400,82 @@ private extension NWConnection {
         await r.host.stop()
     }
 
+    // MARK: a room for each device
+
+    /// Through its own room, as a device that was paired before.
+    private func enter(_ r: Rig, _ a: Anywhere, _ token: String, _ more: KeyValuePairs<String, Json> = [:]) async throws -> (Channel, Message) {
+        let c = try await Channel.reach(nil, a, pin: r.fingerprint, timeout: 5, timing: Timing(), reader: FrameReader(pictures: true, clipboard: true)).channel
+        c.send(Message("hello", ["v": 1, "token": .text(token)]).adding(more))
+        return (c, try await c.nextMessage())
+    }
+    private func nobodyWaits(_ a: Anywhere) async -> Bool {
+        let s = Socket(a.relay, "call/\(a.room)")
+        defer { s.close() }
+        return (try? await s.opened(within: 3)) == nil && s.end == .nobody
+    }
+    @Test func aRemovedDevicesRoomIsDeadAndTheOthersGoOn() async throws {
+        let fake = try await FakeRelay(to: nil, joins: true), relay = Self.real ?? fake.relay, r = try await Rig({ $0.meetAgain = [0.2] }, from: { "10.0.0.\($0 + 1)" })
+        await r.host.use(MeetingPoint(typed: relay))
+        try await r.host.set(anywhere: true)
+        #expect(await r.host.status.meeting == .waiting && fake.calls.withLock { $0 } == 0, "nothing to wait in, and still on")
+        func pair(_ name: String) async throws -> (id: String, token: String, at: Anywhere) {
+            let a = try await r.ask(r.pairing(try await r.host.newCode().code, name: name))
+            return (try #require(a["device_id"]?.text), try #require(a["token"]?.text), try #require(Anywhere.newest(a, nil)))
+        }
+        let one = try await pair("One"), two = try await pair("Two")
+        #expect(one.at.room != two.at.room)
+        #expect(await r.host.status.meeting == .waiting, "they wait for it before it hears that it is paired")
+        let (seen, w) = try await enter(r, one.at, one.token), (other, _) = try await enter(r, two.at, two.token, ["for": "wake"])
+        #expect(w["anywhere"] == one.at.json)
+        // it never says anything, and nobody knows whose line it is
+        let quiet = try await Channel.reach(nil, one.at, pin: r.fingerprint, timeout: 5, timing: Timing()).channel
+        async let gone = seen.ends(within: 3), goneToo = quiet.ends(within: 3)
+        try await r.host.remove(one.id)
+        #expect(await gone)
+        #expect(await goneToo)
+        #expect(await until { await nobodyWaits(one.at) })
+        other.send(Message("remember", ["name": "Box", "mac": "aa:bb:cc:dd:ee:09"]))
+        #expect(try await other.nextMessage().t == "remembered", "its line was not touched")
+        other.cancel()
+        let (again, x) = try await enter(r, two.at, two.token)
+        #expect(x.t == "welcome" && x["anywhere"] == two.at.json)
+        #expect(await r.host.status.meeting == .waiting)
+        again.cancel()
+        await r.host.stop()
+    }
+    @Test func theSixteenSeenLastAreWaitedFor() async throws {
+        let relay = try await FakeRelay(to: nil, joins: true), r = try await Rig(from: { "10.0.0.\($0 + 1)" })
+        await r.host.use(MeetingPoint(typed: relay.relay))
+        try await r.host.set(anywhere: true)
+        var all: [(token: String, room: String)] = []
+        for n in 0..<17 {
+            let a = try await r.ask(r.pairing(try await r.host.newCode().code, name: "D\(n)"))
+            all.append((try #require(a["token"]?.text), try #require(a["anywhere"]?["room"]?.text)))
+        }
+        #expect(await until { relay.waited == Set(all.dropFirst().map(\.room)) }, "\(relay.waited.count)")
+        #expect(await r.host.status.meeting == .waiting)
+        // seen again: it takes the place of the one that was not seen for longest
+        try await r.session(all[0].token).0.cancel()
+        #expect(await until { relay.waited == Set(([all[0]] + all.dropFirst(2)).map(\.room)) })
+        await r.host.stop()
+    }
+    @Test func thirtyCallsAMinuteInOneRoom() async throws {
+        let relay = try await FakeRelay(to: nil, closing: 4001), lines = Lines(), now = ContinuousClock.now
+        func call(_ room: String, _ times: Int, _ at: ContinuousClock.Instant) async {
+            for _ in 0..<times {
+                #expect(await until { lines.count == 0 })
+                lines.take(relay.relay, room, "l", port: 1, timing: Timing(), now: at)
+            }
+            #expect(await until { lines.count == 0 })
+        }
+        await call("a", 40, now)
+        #expect(relay.calls.withLock { $0 } == 30)
+        await call("b", 2, now)
+        #expect(relay.calls.withLock { $0 } == 32, "the other rooms still answer")
+        await call("a", 1, now + .seconds(61))
+        #expect(relay.calls.withLock { $0 } == 33)
+    }
+
     // MARK: through the real one
 
     @Test(.enabled(if: real != nil)) func byCodeAloneThroughTheRealOne() async throws { try await wholeWay(Self.real!, looksAtRooms: true) }
@@ -363,6 +499,7 @@ private extension NWConnection {
         stubborn.cancel()
         #expect(await until { await r.host.status.meeting == .waiting })
         let all = try mine(relay.relay) { $0.meet = 3 }, code = try await r.host.newCode()
+        #expect(await until { await r.host.status.meeting == .waiting })
         #expect(try await all.pair(address: "", code: code.shown).fingerprint == r.fingerprint)
         await r.host.stop()
     }
