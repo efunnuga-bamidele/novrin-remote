@@ -5,14 +5,14 @@ const tls = require("node:tls");
 const { Line } = require("../protocol/line");
 const { isAllowed, plain } = require("../protocol/networks");
 
-const LIMITS = { early: 10_000, waiting: 8, perAddress: 3, perSecond: 4 };
+const LIMITS = { early: 10_000, far: 25_000, waiting: 8, perAddress: 3, perSecond: 4 };
 
 /**
  * `greet(line)` gets every new connection; line.welcomed() frees its place among the strangers.
  * `peerOf` gives the address of the caller as the system knows it (for tests).
  */
 function createDoor({ identity, greet, limits, times, peerOf = (socket) => socket.remoteAddress }) {
-  const { early, waiting: most, perAddress, perSecond } = { ...LIMITS, ...limits };
+  const { early, far, waiting: most, perAddress, perSecond } = { ...LIMITS, ...limits };
   const secureContext = tls.createSecureContext({ key: identity.key, cert: identity.cert, minVersion: "TLSv1.2" });
   const waiting = new Map(), lines = new Set(), knocks = new Map();
 
@@ -32,7 +32,7 @@ function createDoor({ identity, greet, limits, times, peerOf = (socket) => socke
     const line = new Line(socket, { early: true, times });
     line.port = /(^|:)127\.0\.0\.1$/.test(raw.remoteAddress) ? raw.remotePort : null; // tells a line from the meeting point from one of this computer itself
     const leave = () => { clearTimeout(timer); waiting.delete(line); };
-    const timer = setTimeout(() => line.cut(), early);
+    const timer = setTimeout(() => line.cut(), caller === "127.0.0.1" ? Math.max(early, far) : early); // through the meeting point lines can be slow
     line.welcomed = () => { leave(); line.open(); };
     line.on("close", () => { leave(); lines.delete(line); });
     waiting.set(line, caller);

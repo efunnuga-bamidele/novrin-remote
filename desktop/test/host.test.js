@@ -108,6 +108,15 @@ test("strangers: address, number, speed, time and size", async (t) => {
   line.send({ t: "unknown", pad: "x".repeat(1100) });
   await line.closed();
 });
+test("who comes through the meeting point gets more time", async (t) => {
+  let from = "10.0.0.1";
+  const fake = await fakeHost(t, { peerOf: () => from, limits: { early: 200, far: 1200 } }), home = await dial(t, fake.port);
+  from = "127.0.0.1";
+  const far = await dial(t, fake.port);
+  await home.closed();
+  assert.ok(!far.isClosed);
+  await far.closed();
+});
 test("garbage ends the connection, unknown messages do not", async (t) => {
   const fake = await fakeHost(t), { token } = await newDevice(t, fake);
   for (const bad of [Buffer.from("GET / HTTP/1.1\r\n\r\n"), Buffer.from("0100000001", "hex"), Buffer.from("01000000017b", "hex"), Buffer.from("0200000001ff", "hex"), Buffer.from("01ffffffff", "hex")]) {

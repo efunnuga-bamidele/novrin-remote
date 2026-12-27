@@ -91,7 +91,7 @@ struct WakeClock: Sendable {
         while !Task.isCancelled, clock.now() < end {
             let isDue = called.withLock { $0 }.map { clock.now() - $0 >= timing.wakeAway } ?? true
             do {
-                try await Channel.reach(c.address, isDue ? c.anywhere : nil, pin: c.fingerprint, timeout: min(timing.connect, end - clock.now()), timing: timing) { [clock] in called.withLock { $0 = clock.now() } }.channel.cancel()
+                try await Channel.reach(c.address, isDue ? c.anywhere : nil, pin: c.fingerprint, timeout: min(timing.connect, end - clock.now()), within: max(end - clock.now(), 0.1), timing: timing) { [clock] in called.withLock { $0 = clock.now() } }.channel.cancel()
                 finish(i, .done, "\(c.name) is awake.")
                 return .awake
             } catch let p as Problem where [.otherCertificate, .localNetworkRefused].contains(p) {

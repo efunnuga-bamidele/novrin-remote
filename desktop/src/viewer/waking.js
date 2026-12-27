@@ -2,7 +2,7 @@
 "use strict";
 const { EventEmitter } = require("node:events");
 const { setTimeout: sleep } = require("node:timers/promises");
-const { ask, reach, seldom } = require("./connection");
+const { FAR, ask, reach, seldom } = require("./connection");
 const { Trouble } = require("../trouble");
 
 const TIMES = { wake: 90_000, try: 4000, rest: 2000, helper: 5000, second: 1100, far: 10_000 };
@@ -53,7 +53,7 @@ class Waking extends EventEmitter {
       if (left <= 0) break;
       if (this.#sent) this.#tell("waiting", last === "refused" ? `${name} is on, but Novrin Remote does not answer there yet…` : `Waiting for ${name} to answer…`, Math.ceil(left / 1000));
       try {
-        (await reach(computer, { limit: Math.min(times.try, left), far: Math.min(times.far, left), signal, visit })).line.cut();
+        (await reach(computer, { limit: Math.min(times.try, left), far: Math.min(FAR, left), signal, visit })).line.cut();
         const words = `${name} is awake.`;
         this.#tell("awake", words);
         return { awake: true, reason: null, words };

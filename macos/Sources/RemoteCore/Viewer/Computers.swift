@@ -159,11 +159,11 @@ public struct KeychainTokens: TokenStore {
 
     /// Dials the pinned computer and says hello. What it says about itself is kept.
     /// `callIn`: seconds in which the meeting point is to be left alone; until then only the address at home is tried, and not much longer.
-    func greet(_ id: UUID, _ more: KeyValuePairs<String, Json>, timeout: Double, callIn: Double = 0, reader: FrameReader = FrameReader(), calling: @escaping @Sendable () -> Void = {}) async throws -> (Channel, Message) {
+    func greet(_ id: UUID, _ more: KeyValuePairs<String, Json>, timeout: Double, within: Double = .infinity, callIn: Double = 0, reader: FrameReader = FrameReader(), calling: @escaping @Sendable () -> Void = {}) async throws -> (Channel, Message) {
         do {
             guard let c = self[id] else { throw Problem.tokenRefused }
             let token = try token(for: id), onlyHome = callIn > 0 && c.anywhere != nil
-            let channel = try await Channel.reach(c.address, onlyHome ? nil : c.anywhere, pin: c.fingerprint, timeout: onlyHome ? min(timeout, max(callIn, timing.homeFirst)) : timeout, timing: timing, reader: reader, calling: calling).channel
+            let channel = try await Channel.reach(c.address, onlyHome ? nil : c.anywhere, pin: c.fingerprint, timeout: onlyHome ? min(timeout, max(callIn, timing.homeFirst)) : timeout, within: within, timing: timing, reader: reader, calling: calling).channel
             do {
                 let w = try await channel.ask(Message("hello", ["v": 1, "token": .text(token)]).adding(more), for: "welcome", within: timeout)
                 problems[id] = nil

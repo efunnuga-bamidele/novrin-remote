@@ -203,28 +203,29 @@ extension Channel {
     typealias Reached = (channel: Channel, fingerprint: String)
 
     /// Through the meeting point, with the same check of the certificate as at home.
-    private static func call(_ a: Anywhere, pin: String?, timeout: Double, timing: Timing, reader: FrameReader, calling: @Sendable () -> Void) async throws -> Reached {
+    private static func call(_ a: Anywhere, pin: String?, within: Double, timing: Timing, reader: FrameReader, calling: @Sendable () -> Void) async throws -> Reached {
         calling()
+        let begun = ContinuousClock.now, all = min(timing.far, within)
         let s = Socket(a.relay, "call/\(a.room)")
         return try await withTaskCancellationHandler {
             do {
-                do { try await s.opened(within: timing.meet) } catch { throw s.wasThere ? Problem.notReached : .meetingAway }
+                do { try await s.opened(within: min(timing.meet, all)) } catch { throw s.wasThere ? Problem.notReached : .meetingAway }
                 let door = try await Door(to: s)
                 defer { door.close() }
                 guard let here = Address(host: "127.0.0.1", port: door.port) else { throw Problem.notReached }
-                return try await dial(here, pin: pin, timeout: max(timeout, timing.far), reader: reader)
+                return try await dial(here, pin: pin, timeout: max(all - seconds(since: begun), 0.1), reader: reader)
             } catch { s.close(); try Task.checkCancellation(); throw error }
         } onCancel: { s.close() }
     }
 
     /// The one way to a computer: at home first, and through the meeting point as well when that takes too long or fails.
-    /// The first line with the right certificate wins. `calling`: the meeting point is called now.
-    static func reach(_ home: Address?, _ away: Anywhere?, pin: String?, timeout: Double, timing: Timing, reader: FrameReader = FrameReader(), calling: @escaping @Sendable () -> Void = {}) async throws -> Reached {
+    /// The first line with the right certificate wins. `within`: what is left for a try through the meeting point. `calling`: the meeting point is called now.
+    static func reach(_ home: Address?, _ away: Anywhere?, pin: String?, timeout: Double, within: Double = .infinity, timing: Timing, reader: FrameReader = FrameReader(), calling: @escaping @Sendable () -> Void = {}) async throws -> Reached {
         guard let away else {
             guard let home else { throw Problem.notReached }
             return try await dial(home, pin: pin, timeout: timeout, reader: reader)
         }
-        guard let home else { return try await call(away, pin: pin, timeout: timeout, timing: timing, reader: reader, calling: calling) }
+        guard let home else { return try await call(away, pin: pin, within: within, timing: timing, reader: reader, calling: calling) }
         enum Step: Sendable { case late, came(Reached), failed(Problem, atHome: Bool) }
         @Sendable func step(atHome: Bool, _ work: () async throws -> Reached) async -> Step {
             do { return .came(try await work()) } catch { return .failed(error as? Problem ?? .notReached, atHome: atHome) }
@@ -234,7 +235,7 @@ extension Channel {
             func callToo() {
                 guard !called else { return }
                 called = true
-                g.addTask { await step(atHome: false) { try await call(away, pin: pin, timeout: timeout, timing: timing, reader: reader, calling: calling) } }
+                g.addTask { await step(atHome: false) { try await call(away, pin: pin, within: within, timing: timing, reader: reader, calling: calling) } }
             }
             g.addTask { await step(atHome: true) { try await dial(home, pin: pin, timeout: timeout, reader: reader) } }
             g.addTask { try? await Task.sleep(for: .seconds(timing.homeFirst)); return .late }

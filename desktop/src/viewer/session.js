@@ -2,7 +2,7 @@
 "use strict";
 const { EventEmitter } = require("node:events");
 const { setTimeout: sleep } = require("node:timers/promises");
-const { ask, macsOf, reach, troubleFrom } = require("./connection");
+const { FAR, ask, macsOf, reach, troubleFrom } = require("./connection");
 const { anywhereOf } = require("../meeting/address");
 const { Trouble } = require("../trouble");
 
@@ -120,8 +120,8 @@ class Session extends EventEmitter {
     this.#set("connecting");
     try { await this.#dial(takeOver, this.#times.limit); } catch (error) { this.#failed(error); }
   }
-  async #dial(takeOver, limit) {
-    const { signal } = this.#stop, options = { limit, signal, times: this.#times.line }, { line } = await reach(this.#computer, options);
+  async #dial(takeOver, limit, left = FAR) {
+    const { signal } = this.#stop, options = { limit, far: Math.min(FAR, left), signal, times: this.#times.line }, { line } = await reach(this.#computer, options);
     line.on("message", (message) => this.#message(line, message));
     line.on("picture", (part) => { if (line === this.#line) this.#part(part); });
     line.on("close", (trouble) => { if (line === this.#line) this.#cut(trouble); });
@@ -147,7 +147,7 @@ class Session extends EventEmitter {
       await sleep(Math.min(rests[Math.min(i, rests.length - 1)], Math.max(0, end - Date.now())), null, { signal }).catch(() => {});
       if (signal.aborted) return;
       if (Date.now() >= end) return this.#failed(new Trouble("gone"));
-      try { return await this.#dial(false, Math.min(limit, end - Date.now())); } catch (error) {
+      try { return await this.#dial(false, Math.min(limit, end - Date.now()), end - Date.now()); } catch (error) {
         if (signal.aborted) return;
         if (!COMES_BACK.includes(error.kind)) return this.#failed(error);
       }

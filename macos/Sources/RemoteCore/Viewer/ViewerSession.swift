@@ -106,7 +106,7 @@ public struct ViewWish: Sendable, Equatable {
                 let left = broke.map { timing.reconnect - seconds(since: $0) } ?? timing.connect
                 let more: KeyValuePairs<String, Json> = take ? ["codecs": ["jpeg"], "max_side": .int(Canvas.mostSide), "take_over": true] : ["codecs": ["jpeg"], "max_side": .int(Canvas.mostSide)]
                 let callIn = broke == nil ? 0 : called.withLock { $0 }.map { timing.callAgain - seconds(since: $0) } ?? 0
-                let (channel, welcome) = try await computers.greet(id, more, timeout: min(timing.connect, max(left, 0.1)), callIn: callIn, reader: FrameReader(pictures: true, clipboard: true)) { [called] in called.withLock { $0 = .now } }
+                let (channel, welcome) = try await computers.greet(id, more, timeout: min(timing.connect, max(left, 0.1)), within: broke == nil ? .infinity : max(left, 0.1), callIn: callIn, reader: FrameReader(pictures: true, clipboard: true)) { [called] in called.withLock { $0 = .now } }
                 guard mine == turn else { return channel.cancel() }
                 (take, broke) = (false, nil)
                 let l = Line(channel)

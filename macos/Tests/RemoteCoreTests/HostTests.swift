@@ -163,6 +163,15 @@ extension Channel {
         #expect(await quiet.ends(within: 3))
         await r.host.stop()
     }
+    /// What comes from this Mac itself may be a slow line from the meeting point.
+    @Test func whoComesFromFarGetsMoreTime() async throws {
+        let r = try await Rig({ $0.beforeWelcome = 0.4; $0.far = 2 }, from: { $0 == 0 ? "10.0.0.1" : "127.0.0.1" })
+        let home = try await r.dial(), far = try await r.dial()
+        #expect(await home.ends(within: 1.2))
+        #expect(await !far.ends(within: 0.2))
+        #expect(await far.ends(within: 3))
+        await r.host.stop()
+    }
     @Test func rightsAreTheHostsAndPlacesAreClamped() async throws {
         let r = try await Rig(), d = try await r.paired()
         let (c, w) = try await r.session(d.token)

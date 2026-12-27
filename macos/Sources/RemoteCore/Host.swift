@@ -318,7 +318,7 @@ public actor RemoteHost {
         recent[peer, default: []].append(now)
         let channel = Channel(c, FrameReader(total: 4096)), id = ObjectIdentifier(channel)
         open[id] = channel
-        let late = channel.cancel(after: timing.beforeWelcome)
+        let late = channel.cancel(after: peer.bytes == [127, 0, 0, 1] ? max(timing.beforeWelcome, timing.far) : timing.beforeWelcome)
         var counted = true
         /// From now on it is no longer one of the unknown ones.
         func known() { if counted { counted = false; if isHome { waiting.leave(peer) } else { strangers.leave(peer) }; late.cancel() } }
