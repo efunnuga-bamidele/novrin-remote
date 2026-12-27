@@ -1,12 +1,12 @@
 // The meeting point on this computer only, to try things out: node local.js [port] [key]. Prints its address.
 import { fileURLToPath } from "node:url";
-import { Miniflare } from "miniflare";
+import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 
 export async function start({ port = 0, key = "" } = {}) {
-  const place = new Miniflare({
+  const place = new Miniflare(convertV4MiniflareOptions({
     modules: true, scriptPath: fileURLToPath(new URL("src/worker.js", import.meta.url)), compatibilityDate: "2026-09-01", host: "127.0.0.1", port, cf: false,
     durableObjects: { ROOMS: { className: "Room", useSQLite: true } }, bindings: { KEY: key },
-  });
+  }));
   const url = await place.ready;
   return { url: `ws://127.0.0.1:${url.port}`, stop: () => place.dispose() };
 }
