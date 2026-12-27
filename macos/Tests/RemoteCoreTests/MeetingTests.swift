@@ -499,6 +499,49 @@ private extension NWConnection {
         }
         await r.host.stop()
     }
+    @Test func smallPiecesGoTogetherWholeAndInOrder() async throws {
+        let pieces = (0..<200).map { Data("piece \($0) of many\n".utf8) }, whole = pieces.reduce(Data(), +)
+        @Sendable func pour(_ c: NWConnection) async { for p in pieces { _ = await c.put(p); try? await Task.sleep(for: .microseconds(200)) } }
+        // it hears everything first, answers in the same way, and hangs up at once
+        let got = OSAllocatedUnfairLock(initialState: Data())
+        let home = try await Port { c in let d = await c.all(whole.count); got.withLock { $0 = d }; await pour(c); c.cancel() }
+        let relay = try await FakeRelay(to: nil, joins: true), code = Secret(code: "ABCDEFGHJKMNPQRS"), lines = Lines()
+        let waiter = Waiter(MeetingPoint(typed: relay.relay)!, code, port: home.port, lines: lines, timing: Timing())
+        #expect(await until { waiter.state == .waiting })
+        let s = Socket(relay.relay, "call/\(code.room)")
+        try await s.opened(within: 5)
+        let door = try await Door(to: s), c = NWConnection.here(door.port)
+        c.start(queue: .global())
+        await pour(c)
+        let back = await c.all()
+        #expect(got.withLock { $0 } == whole && back == whole)
+        let n = relay.passed.withLock { $0 }
+        #expect((1...60).contains(n.viewers) && (1...60).contains(n.hosts), "\(n)")
+        waiter.stop()
+        lines.stop()
+    }
+    /// All of it in one packet, and nobody hangs up: only `ended` says that it is over.
+    @Test func whatComesWithOpenArrivesAndEndedEndsAtOnce() async throws {
+        let early = Data((0..<3000).map { UInt8($0 % 251) }), kept = OSAllocatedUnfairLock<[NWConnection]>(initialState: [])
+        let relay = try await Port { c in
+            kept.withLock { $0.append(c) }
+            _ = await Wire(c).shake(Wire.text(#"{"t":"open"}"#) + Wire.frame(early.prefix(1000), 2) + Wire.frame(early.dropFirst(1000), 2) + Wire.text(#"{"t":"ended"}"#))
+        }
+        let place = "ws://127.0.0.1:\(relay.port)", s = Socket(place, "call/x")
+        try await s.opened(within: 5)
+        let c = NWConnection.here(try await Door(to: s).port)
+        var began = ContinuousClock.now
+        c.start(queue: .global())
+        #expect(await c.all() == early)
+        #expect(seconds(since: began) < 1)
+        // and at the host
+        let got = OSAllocatedUnfairLock<Data?>(initialState: nil), home = try await Port { c in let d = await c.all(); got.withLock { $0 = d } }, lines = Lines()
+        began = .now
+        lines.take(place, "x", "l", port: home.port, timing: Timing())
+        #expect(await until(2) { got.withLock { $0 } != nil && lines.count == 0 })
+        #expect(got.withLock { $0 } == early && seconds(since: began) < 1)
+        kept.withLock { $0 }.forEach { $0.cancel() }
+    }
 
     // MARK: through the real one
 

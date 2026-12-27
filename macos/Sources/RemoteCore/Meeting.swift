@@ -114,24 +114,60 @@ final class Socket: Sendable {
 extension NWConnection {
     /// To this Mac itself.
     static func here(_ port: Int) -> NWConnection { NWConnection(host: "127.0.0.1", port: .init(rawValue: UInt16(port))!, using: NWParameters(tls: nil, tcp: Channel.tcp())) }
-    /// At most what fits in one message. Nil at the end.
-    func piece() async -> Data? {
-        await withCheckedContinuation { c in receive(minimumIncompleteLength: 1, maximumLength: 65_536) { d, _, _, _ in c.resume(returning: d.flatMap { $0.isEmpty ? nil : $0 }) } }
+    /// Nil at the end.
+    func piece(_ most: Int = Basket.full) async -> Data? {
+        await withCheckedContinuation { c in receive(minimumIncompleteLength: 1, maximumLength: most) { d, _, _, _ in c.resume(returning: d.flatMap { $0.isEmpty ? nil : $0 }) } }
     }
     func put(_ d: Data) async -> Bool {
         await withCheckedContinuation { c in send(content: d, completion: .contentProcessed { c.resume(returning: $0 == nil) }) }
     }
 }
 
-/// Passes bytes on between a call and a connection of this Mac, until one of them ends. One piece at a time in each
-/// direction: nothing is read before the last piece is on its way, so nothing piles up.
+/// Gathers what goes into a call, because every message counts against the daily limit of the meeting point.
+/// Never holds more than one full message.
+actor Basket {
+    static let full = 65_536, patience = Duration.milliseconds(10)
+    private var bytes = Data(), first = ContinuousClock.now, isOver = false, waiting: [CheckedContinuation<Void, Never>] = []
+    private func change() async { await withCheckedContinuation { waiting.append($0) } }
+    private func changed() { let all = waiting; waiting = []; all.forEach { $0.resume() } }
+
+    /// How much more fits, as soon as something does. Nil when it is over.
+    func space() async -> Int? {
+        while bytes.count >= Self.full, !isOver { await change() }
+        return isOver ? nil : Self.full - bytes.count
+    }
+    func add(_ d: Data) { if bytes.isEmpty { first = .now }; bytes += d; changed() }
+    /// What is in it is still handed out.
+    func finish() { isOver = true; changed() }
+    /// The next message: full, or what came within a moment after its first bytes. Nil at the end.
+    func next() async -> Data? {
+        while bytes.isEmpty { if isOver { return nil }; await change() }
+        let until = first + Self.patience
+        let bell = Task { try? await Task.sleep(until: until, tolerance: .milliseconds(1), clock: .continuous); changed() }
+        while bytes.count < Self.full, !isOver, .now < until { await change() }
+        bell.cancel()
+        defer { bytes = Data(); changed() }
+        return bytes
+    }
+}
+
+/// Passes bytes on between a call and a connection of this Mac, until one of them ends. In each direction no more than
+/// one message is on its way and one is gathered, so nothing piles up.
 func bridge(_ s: Socket, _ c: NWConnection) async {
     c.stateUpdateHandler = { [weak c] state in if case .waiting = state { c?.cancel() } }
     c.start(queue: DispatchQueue(label: "org.novrin.remote.bridge"))
     @Sendable func end() { s.close(); c.cancel() }
     await withTaskCancellationHandler {
         await withTaskGroup(of: Void.self) { g in
-            g.addTask { while let d = await c.piece(), (try? await s.send(.data(d))) != nil {} }
+            g.addTask {
+                let basket = Basket()
+                Task {
+                    while let n = await basket.space(), let d = await c.piece(n) { await basket.add(d) }
+                    await basket.finish()
+                }
+                while let d = await basket.next(), (try? await s.send(.data(d))) != nil {}
+                await basket.finish()
+            }
             g.addTask { while case .data(let d)? = try? await s.receive(), await c.put(d) {} }
             await g.next()
             end()
