@@ -17,6 +17,8 @@ import RemoteCore
     private(set) var noticesLocalInput = true
     let sign: Sign
     let hands = RemoteHands()
+    /// Knows the meeting point, the same for this Mac and for the computers it sees.
+    let computers: Computers
     @ObservationIgnored private let host: RemoteHost?
     @ObservationIgnored private let notices: @Sendable () -> Bool
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
@@ -26,7 +28,7 @@ import RemoteCore
 
     /// `isPretend`: nothing of the real screen, mouse, clipboard or network.
     init(folder: AppFolder, name: String, computers: Computers, isPretend: Bool, stage: Stage? = nil) {
-        self.isPretend = isPretend
+        (self.isPretend, self.computers) = (isPretend, computers)
         sign = Sign(stage ?? (isPretend ? .pretend : .real))
         let known: @Sendable () async -> [String] = { await computers.macs }
         do {
@@ -62,7 +64,7 @@ import RemoteCore
                 }
             },
         ]
-        Task { await host.resume() }
+        Task { await host.use(computers.meeting); await host.resume() }
         if !isPretend { changes = Changes { Task { await host.again() } } }
     }
     private static func words(_ files: [String]) -> String? {
@@ -91,9 +93,10 @@ import RemoteCore
     /// A connected device sees this window. So no code is shown in it then, and nothing more is allowed, whoever clicks.
     private func isAlone(_ what: String) -> Bool {
         guard let v = status.viewer else { return true }
-        notice = "\(v.name) is connected and sees this window too. Press Disconnect first, then \(what)."
+        notice = Connected(name: v.name, what: what).errorDescription
         return false
     }
+    struct Connected: LocalizedError { let name: String, what: String; var errorDescription: String? { "\(name) is connected and sees this window too. Press Disconnect first, then \(what)." } }
     struct OnlyHere: LocalizedError { var errorDescription: String? { "While a device is connected, this needs the mouse and keyboard of this Mac." } }
     /// For examples.
     func pretend(_ s: RemoteHost.Status, noticesLocalInput: Bool = true) { (status, self.noticesLocalInput) = (s, noticesLocalInput) }
@@ -102,6 +105,15 @@ import RemoteCore
     func stop() async { changes?.stop(); await host?.stop() }
     func disconnect() async { await host?.disconnect() }
     func turn(on: Bool) { if mayChange { doing { if on { try await $0.turnOn() } else { try await $0.turnOff() } } } }
+    func set(anywhere on: Bool) { if mayChange, !on || isAlone("turn this on") { doing { try await $0.set(anywhere: on) } } }
+    /// Nothing typed: none. It ends the connection of everybody who came through the old one.
+    func setMeeting(_ typed: String, turnOn: Bool = false) async throws {
+        guard mayChange else { throw OnlyHere() }
+        if let v = status.viewer { throw Connected(name: v.name, what: "change the meeting point") }
+        try computers.setMeeting(typed)
+        await host?.use(computers.meeting)
+        if turnOn { try await host?.set(anywhere: true) }
+    }
     func newCode() { if mayChange, isAlone("show a code") { doing { _ = try await $0.newCode() } } }
     func cancelCode() { doing { await $0.cancelCode() } }
     func set(_ right: Right, _ on: Bool, for d: Device) { if mayChange, !on || isAlone("allow more") { doing { try await $0.set(on ? d.rights.union([right]) : d.rights.subtracting([right]), for: d.id) } } }

@@ -8,11 +8,11 @@ struct ComputersPage: View {
 
     var body: some View {
         if computers.list.isEmpty {
-            IntroPage(.remote, title: "Remote", tagline: "See, control and wake your own computers.", features: ["On the other computer, open Novrin Remote and turn it on", "Press Show a Code, then type its address and the code here"]) { PairForm(navigation: navigation) }
+            IntroPage(.remote, title: "Remote", tagline: "See, control and wake your own computers.", features: ["On the other computer, open Novrin Remote and turn it on", "Press Show a Code, then type its address and the code here. A code of 16 characters is enough alone"]) { PairForm(navigation: navigation) }
         } else {
             Scroll(title: "My computers") {
                 ForEach(computers.list) { card($0) }
-                Button("Add a Computer…") { navigation.ask(.pairAnother(address: "")) }.buttonStyle(.chip)
+                Button("Add a Computer…") { navigation.ask(.pairAnother(address: "", again: false)) }.buttonStyle(.chip)
             }
             .task(id: computers.list.map(\.id)) { await navigation.watch() }
         }
@@ -33,14 +33,14 @@ struct ComputersPage: View {
             if let why = s.why { Note(why) }
             HStack(spacing: 10) {
                 if let p = computers.problems[c.id] {
-                    if p == .tokenRefused { Button("Pair Again…") { navigation.ask(.pairAnother(address: c.address.label)) }.accessibilityLabel("Pair again with \(c.name)") }
+                    if p == .tokenRefused { Button("Pair Again…") { navigation.askToPairAgain(c) }.accessibilityLabel("Pair again with \(c.name)") }
                 } else if !c.isWaker {
                     Button("Connect") { navigation.connect(c.id) }.accessibilityLabel("Connect to \(c.name)")
                     if s.level != .ok { Button("Wake") { navigation.wake(c.id) }.disabled(navigation.waking[c.id]?.state == .going).accessibilityLabel("Wake \(c.name)") }
                 }
                 Spacer()
                 Button("Rename…") { navigation.ask(.rename(c.id, name: c.name)) }.accessibilityLabel("Rename \(c.name)")
-                Button("Address…") { navigation.ask(.move(c.id, name: c.name, address: c.address.label)) }.accessibilityLabel("Change the address of \(c.name)")
+                Button("Address…") { navigation.askToMove(c) }.accessibilityLabel("Change the address of \(c.name)")
                 Button("Forget…") { navigation.ask(.forget(c.id, name: c.name)) }.accessibilityLabel("Forget \(c.name)")
             }
             .buttonStyle(.chip)
@@ -89,7 +89,7 @@ struct ComputersPage: View {
         return switch navigation.reach[c.id] {
         case nil, .looking: (.asking, "Looking", nil)
         case .ready: (.ok, "Ready", nil)
-        case .away(.notReached) where !c.isWaker && !c.macs.isEmpty: (.quiet, "Asleep or off", "It does not answer. If it is on, look whether it lets your devices see it, and whether this Mac is in the same network or VPN.")
+        case .away(.notReached) where !c.isWaker && !c.macs.isEmpty: (.quiet, "Asleep or off", "It does not answer. If it is on, look whether it lets your devices see it. Unless they may connect to it from anywhere, this Mac has to be in the same network or VPN.")
         case .away(let p): (.warning, "Not reached", p.text)
         }
     }

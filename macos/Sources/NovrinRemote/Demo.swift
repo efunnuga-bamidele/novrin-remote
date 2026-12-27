@@ -5,7 +5,7 @@ import NovrinKit
 import RemoteCore
 
 /// `NOVRIN_DEMO=1` shows examples, without a network, a Keychain or a real screen.
-/// `NOVRIN_DEMO_STATE`: current (default), empty, connected, code, off, permissions, trouble, wake, session.
+/// `NOVRIN_DEMO_STATE`: current (default), empty, connected, code, anywhere, off, permissions, trouble, wake, session.
 /// `NOVRIN_DEMO_ASK` opens a question: link, badlink, another, rename, move, forget, remember, device, target, lock, sleep.
 /// `NOVRIN_DEMO_SESSION`, with the state session: open (default), live, real, viewonly, notice, locked, looking, connecting, again, busy, ended, broke.
 @MainActor enum Demo {
@@ -14,11 +14,16 @@ import RemoteCore
     private static let state = ProcessInfo.processInfo.environment["NOVRIN_DEMO_STATE"] ?? "current"
     static func clean() { try? FileManager.default.removeItem(at: folder.url) }
 
-    private struct C: Codable, Sendable { var id = UUID(), name: String, address: Address, fingerprint = UUID().uuidString, system: String, macs: [String] }
+    private struct C: Codable, Sendable { var id = UUID(), name: String, address: Address?, fingerprint = UUID().uuidString, system: String, macs: [String] }
     static func prepare() {
         guard state != "empty" else { return }
         func c(_ n: Int, _ name: String, _ system: String) -> C { C(name: name, address: state == "wake" ? Address(host: "127.0.0.1", port: n)! : Address(host: "192.168.1.\(20 + n)")!, system: system, macs: ["aa:bb:cc:dd:ee:0\(n)"]) }
-        do { try JSONStore<[C]>(folder: folder, name: "computers.json").save([c(1, "Desk", "windows"), c(2, "Studio Mac", "mac"), c(3, "Attic", "linux"), c(4, "Garage Pi", "waker")]) } catch { print("BAD  the examples could not be written: \(error)") }
+        var attic = c(3, "Attic", "linux")
+        if state == "anywhere" { attic.address = nil }
+        do {
+            if state == "anywhere" { try JSONStore<[String: String]>(folder: folder, name: "meeting.json").save(["address": "wss://meet.example.org#example"]) }
+            try JSONStore<[C]>(folder: folder, name: "computers.json").save([c(1, "Desk", "windows"), c(2, "Studio Mac", "mac"), attic, c(4, "Garage Pi", "waker")])
+        } catch { print("BAD  the examples could not be written: \(error)") }
     }
 
     static func fill(_ n: Navigation) {
@@ -28,6 +33,7 @@ import RemoteCore
         if state == "connected" { s.viewer = viewer }
         if state == "trouble" { (s.port, s.problem) = (nil, .portTaken); n.host.problem = Problem.notSaved.text }
         if state == "code" { s.code = OpenCode(code: "7K3QMX9T2B", expires: .now + 600, links: ["192.168.1.10", "100.64.0.5"].map { PairLink("novrinremote://pair?h=\($0)&p=8687&f=\(String(repeating: "a", count: 64))&c=7K3QMX9T2B")! }) }
+        if state == "anywhere" { (s.anywhere, s.meeting, s.code) = (true, .waiting, OpenCode(code: "7K3QMX9T2BCDEFGH", expires: .now + 600, links: [])) }
         n.host.pretend(s, noticesLocalInput: state != "connected")
         let l = n.computers.list
         n.pretend(Dictionary(uniqueKeysWithValues: zip(l.map(\.id), [.ready, .away(.notReached), .away(.localNetworkRefused), .ready])))
@@ -37,9 +43,9 @@ import RemoteCore
         switch what {
         case "link": n.open(URL(string: "novrinremote://pair?h=192.168.1.10&p=8687&f=\(String(repeating: "a", count: 64))&c=ABCDEFGHJK")!)
         case "badlink": n.open(URL(string: "novrinremote://pair?h=192.168.1.10")!)
-        case "another": n.ask(.pairAnother(address: ""))
+        case "another": n.ask(.pairAnother(address: "", again: false))
         case "rename": n.ask(.rename(l[0].id, name: l[0].name))
-        case "move": n.ask(.move(l[0].id, name: l[0].name, address: l[0].address.label))
+        case "move": n.askToMove(l[0])
         case "forget": n.ask(.forget(l[0].id, name: l[0].name))
         case "remember": n.ask(.remember(l[1].id, name: l[1].name, on: l[3].id, waker: l[3].name))
         case "device": n.ask(.removeDevice(s.devices[0]))

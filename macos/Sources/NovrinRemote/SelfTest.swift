@@ -98,6 +98,17 @@ import RemoteCore
         }
         pressReturn(w)
     }
+    /// A code that is enough alone asks for the meeting point while there is none. The form is empty again after it.
+    private static func typeLongCode(_ w: NSWindow) async {
+        await expect("the pairing form is there") { fields(w.contentView!).count == 2 }
+        for (text, count) in [("7K3Q-MX9T-2BCD-EFGH", 3), ("", 2)] {
+            let all = fields(w.contentView!)
+            guard all.count > 1, w.makeFirstResponder(all[1]), let editor = w.firstResponder as? NSTextView else { return say("the code can be typed", false) }
+            editor.selectAll(nil)
+            editor.insertText(text, replacementRange: editor.selectedRange())
+            await expect(count == 3 ? "a long code without an address asks for the meeting point" : "and without the code it does not") { fields(w.contentView!).count == count }
+        }
+    }
     /// Given to the view: a window without the focus would keep the click for itself.
     private static func click(_ v: NSView, _ p: NSPoint, up: Bool = true) {
         guard let w = v.window else { return }
@@ -155,6 +166,7 @@ import RemoteCore
         // Pairing by address and code
         await newSecond()
         let code = try await host.newCode().shown
+        await typeLongCode(w)
         await pair(link.address.label, code.hasPrefix("A") ? "BBBBB-BBBBB" : "AAAAA-AAAAA", w)
         await expect("a wrong code says so") { navigation.problem == Problem.wrongCode.text && !navigation.isBusy }
         say("and keeps nothing", computers.list.isEmpty)
@@ -270,7 +282,11 @@ import RemoteCore
         say("its key is dropped, and the window says why", own.notice != nil)
         own.newCode()
         own.turn(on: false)
+        own.set(anywhere: true)
+        var refused = false
+        do { try await own.setMeeting("ws://127.0.0.1:1") } catch { refused = true }
         await rest(0.3)
+        say("it can neither turn on Connect from anywhere nor change the meeting point", refused && !own.status.anywhere && own.computers.meeting == nil)
         say("it can neither show a code nor turn anything off", own.status.isOn && own.status.code == nil && own.status.viewer != nil)
         NSApp.sendEvent(key(56, .flagsChanged, w))
         own.newCode()

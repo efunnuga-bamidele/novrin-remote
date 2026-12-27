@@ -7,7 +7,8 @@ import RemoteCore
         /// A link was opened: nothing is asked of that address before people say yes.
         case pair(PairLink)
         case badLink
-        case pairAnother(address: String)
+        /// `again`: with a computer that is in the list already.
+        case pairAnother(address: String, again: Bool)
         case rename(UUID, name: String)
         case move(UUID, name: String, address: String)
         case forget(UUID, name: String)
@@ -88,7 +89,9 @@ import RemoteCore
     }
     /// Back to the list, where the steps of waking are shown.
     func wakeInstead(_ id: UUID) async { await closeSession(); section = "computers"; wake(id) }
-    func pairInstead(_ id: UUID) async { let a = computers[id]?.address.label ?? ""; await closeSession(); ask(.pairAnother(address: a)) }
+    func pairInstead(_ id: UUID) async { let c = computers[id]; await closeSession(); if let c { askToPairAgain(c) } }
+    func askToPairAgain(_ c: Computer) { ask(.pairAnother(address: c.address?.label ?? "", again: true)) }
+    func askToMove(_ c: Computer) { ask(.move(c.id, name: c.name, address: c.address?.label ?? "")) }
     func act(_ i: RemoteInput) { live?.act(i); close() }
     func wake(_ id: UUID) {
         let w = isPretend ? Waking(computers, id, sender: PretendSender()) : Waking(computers, id)
@@ -114,7 +117,17 @@ import RemoteCore
     }
 
     func pair(_ link: PairLink) async { await doing { paired(try await computers.pair(link)) } }
-    func pair(address: String, code: String) async { await doing { paired(try await computers.pair(address: address, code: code)) } }
+    /// `meeting`: typed because there was none. One that did not work is not kept.
+    func pair(address: String, code: String, meeting: String = "") async {
+        await doing {
+            guard !meeting.isEmpty else { return paired(try await computers.pair(address: address, code: code)) }
+            try await host.setMeeting(meeting)
+            do { paired(try await computers.pair(address: address, code: code)) } catch {
+                try? await host.setMeeting("")
+                throw error
+            }
+        }
+    }
     private func paired(_ c: Computer) {
         (section, message) = ("computers", "\(c.name) is paired with this Mac now.")
         Task { await look(c.id) }
