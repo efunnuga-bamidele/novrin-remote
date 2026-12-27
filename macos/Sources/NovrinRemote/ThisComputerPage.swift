@@ -28,7 +28,7 @@ struct ThisComputerPage: View {
                 }
             }
             Pane {
-                SettingRow("Let my devices see this computer", note: s.isOn ? "Only paired devices, only from your home network or VPN. While one is connected, a sign stays on every screen." : "Off. Nothing listens, and nobody can connect.") {
+                SettingRow("Let my devices see this computer", note: Self.words(isOn: s.isOn, anywhere: s.anywhere)) {
                     Toggle("Let my devices see this computer", isOn: Binding { s.isOn } set: { host.turn(on: $0) }).toggleStyle(.switch).labelsHidden()
                 }
                 if s.isOn, let p = s.problem {
@@ -36,6 +36,7 @@ struct ThisComputerPage: View {
                     Button("Try Again") { host.turn(on: true) }.buttonStyle(.chip)
                 }
             }
+            if s.isOn { Pane { AnywherePart(host: host) } }
             permissions
             if s.isOn, s.port != nil { pairing(s.viewer == nil ? s.code : nil) }
             Pane(title: "Devices") {
@@ -82,7 +83,7 @@ struct ThisComputerPage: View {
         Pane(title: "Pair a device") {
             if let code {
                 Text(code.shown).font(.system(size: 34, weight: .semibold, design: .monospaced)).textSelection(.enabled).accessibilityLabel("Code: \(code.code.map(String.init).joined(separator: " "))")
-                Note("Scan one of the pictures with the other device, or type the address and the code there. It works once, until \(code.expires.formatted(date: .omitted, time: .shortened)).")
+                Note("\(Self.words(code, relay: host.computers.meeting?.relay)) It works once, until \(code.expires.formatted(date: .omitted, time: .shortened)).")
                 ForEach(code.links, id: \.text) { l in
                     HStack(spacing: 16) {
                         if let qr = Self.qr(l.text) { Image(decorative: qr, scale: 1).interpolation(.none).resizable().frame(width: 148, height: 148).clipShape(.rect(cornerRadius: 10)) }
@@ -93,7 +94,7 @@ struct ThisComputerPage: View {
                         }
                     }
                 }
-                if code.links.isEmpty { Trouble(text: "This Mac is not in a home network or VPN now, so no device can reach it.") }
+                if code.links.isEmpty, !PairingCode.worksAlone(code.code) { Trouble(text: "This Mac is not in a home network or VPN now, so no device can reach it.") }
                 HStack(spacing: 10) { Button("New Code") { host.newCode() }; Button("Cancel the Code") { host.cancelCode() } }.buttonStyle(.chip)
             } else {
                 Note("A code lets one device pair with this Mac. It is shown only here and works for ten minutes.")
@@ -125,6 +126,15 @@ struct ThisComputerPage: View {
         }
     }
 
+    static func words(isOn: Bool, anywhere: Bool) -> String {
+        guard isOn else { return "Off. Nothing listens, and nobody can connect." }
+        return "Only paired devices, \(anywhere ? "from any place" : "only from your home network or VPN"). While one is connected, a sign stays on every screen."
+    }
+    /// How to use the code on the other device.
+    static func words(_ code: OpenCode, relay: String?) -> String {
+        guard PairingCode.worksAlone(code.code) else { return "Scan one of the pictures with the other device, or type the address and the code there." }
+        return "This code is enough alone, from any place: type it on the other device and leave the address empty. \(relay.map { "If it asks for the meeting point, type \($0). " } ?? "")\(code.links.isEmpty ? "" : "At home or in your VPN you can also scan one of the pictures. ")".trimmingCharacters(in: .whitespaces)
+    }
     static func words(_ p: PastConnection, isNow: Bool) -> String {
         let when = p.began.formatted(date: .abbreviated, time: .shortened)
         if p.onlyWake { return "\(when), only to wake a computer" }
@@ -132,5 +142,54 @@ struct ThisComputerPage: View {
         guard let end = p.ended else { return "\(when), the end is not known" }
         let s = max(0, end.timeIntervalSince(p.began))
         return "\(when), " + (s < 60 ? "less than a minute" : Duration.seconds(s).formatted(.units(allowed: [.hours, .minutes], width: .wide)))
+    }
+}
+
+/// Whether paired devices reach this Mac from other places too.
+struct AnywherePart: View {
+    let host: HostModel
+    @State private var typed = ""
+    @State private var problem: String?
+    @State private var isBusy = false
+
+    var body: some View {
+        let s = host.status, hasNone = host.computers.meeting == nil
+        SettingRow("Connect from anywhere", note: "Your paired devices then reach this Mac from any place, without VPN. Everything goes through a meeting point on the internet. It sees neither the screen nor what you type, only when and from where you connect.") {
+            Toggle("Connect from anywhere", isOn: Binding { s.anywhere } set: { host.set(anywhere: $0) }).toggleStyle(.switch).labelsHidden().disabled(hasNone && !s.anywhere)
+        }
+        if s.anywhere, !hasNone { state(s.meeting) }
+        if hasNone {
+            VStack(alignment: .leading, spacing: 12) {
+                Note(s.anywhere ? "It is on, but there is no meeting point, so it does nothing yet." : "It needs the address of a meeting point first.")
+                MeetingField(text: $typed).onSubmit(save)
+                Trouble(text: problem)
+                Button("Save and Turn On", action: save).buttonStyle(.chip).disabled(isBusy || isEmpty)
+            }
+            .frame(maxWidth: 380, alignment: .leading)
+        }
+    }
+    private var isEmpty: Bool { typed.allSatisfy(\.isWhitespace) }
+    @ViewBuilder private func state(_ m: RemoteHost.Meeting?) -> some View {
+        switch m {
+        case .trouble: Trouble(text: Self.words(m))
+        case .calling, .waiting: Note(Self.words(m) ?? "")
+        case nil: EmptyView()
+        }
+    }
+    static func words(_ m: RemoteHost.Meeting?) -> String? {
+        switch m {
+        case .calling: "Calling the meeting point…"
+        case .waiting: "On. Your paired devices can reach this Mac from any place."
+        case .trouble(let p): p.text
+        case nil: nil
+        }
+    }
+    private func save() {
+        guard !isBusy, !isEmpty else { return }
+        isBusy = true
+        Task {
+            do { try await host.setMeeting(typed, turnOn: true); (typed, problem) = ("", nil) } catch { problem = error.localizedDescription }
+            isBusy = false
+        }
     }
 }

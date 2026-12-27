@@ -7,8 +7,10 @@ func sha256(_ d: Data) -> String { hex(SHA256.hash(data: d)) }
 func same(_ a: String, _ b: String) -> Bool { a.utf8.count == b.utf8.count && zip(a.utf8, b.utf8).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0 }
 
 public enum PairingCode {
+    /// The long one also names a room at the meeting point, which could guess a short one.
+    static let short = 10, long = 16
     static let letters = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
-    /// The ten characters in capitals; case, spaces and dashes do not matter, and O, I and L are read as digits.
+    /// The 10 or 16 characters in capitals; case, spaces and dashes do not matter, and O, I and L are read as digits.
     public static func normalise(_ typed: String) -> String? {
         var code = ""
         for c in typed {
@@ -16,11 +18,16 @@ public enum PairingCode {
             guard c.isASCII else { return nil }
             switch c.uppercased() { case "O": code += "0"; case "I", "L": code += "1"; case let u: code += u }
         }
-        return code.count == 10 && code.allSatisfy(letters.contains) ? code : nil
+        return [short, long].contains(code.count) && code.allSatisfy(letters.contains) ? code : nil
     }
-    static func make() -> String { String((0..<10).map { _ in letters.randomElement()! }) }
-    /// `ABCDE-FGHJK`
-    public static func shown(_ code: String) -> String { "\(code.prefix(5))-\(code.dropFirst(5))" }
+    static func make(_ length: Int = short) -> String { String((0..<length).map { _ in letters.randomElement()! }) }
+    /// Whether it is enough from any place, without an address.
+    public static func worksAlone(_ code: String) -> Bool { code.count == long }
+    /// `ABCDE-FGHJK` or `ABCD-EFGH-JKMN-PQRS`
+    public static func shown(_ code: String) -> String {
+        let n = worksAlone(code) ? 4 : 5
+        return stride(from: 0, to: code.count, by: n).map { String(code.dropFirst($0).prefix(n)) }.joined(separator: "-")
+    }
 }
 
 public enum Proof {
@@ -30,7 +37,9 @@ public enum Proof {
 }
 
 enum Token {
-    static func make() -> String { SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }.base64EncodedString().replacing("+", with: "-").replacing("/", with: "_").replacing("=", with: "") }
+    static func make() -> String { text(SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }) }
+    /// base64url without padding
+    static func text(_ d: Data) -> String { d.base64EncodedString().replacing("+", with: "-").replacing("/", with: "_").replacing("=", with: "") }
     static func isSound(_ t: String) -> Bool { (16...200).contains(t.utf8.count) && t.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") } }
 }
 
@@ -95,6 +104,9 @@ public struct Address: Codable, Hashable, Sendable {
     }
     public var label: String { (host.contains(":") ? "[\(host)]" : host) + (port == Self.usualPort ? "" : ":\(port)") }
 }
+
+/// For a computer without an address at home.
+extension Address? { public var label: String { self?.label ?? "From anywhere" } }
 
 /// `novrinremote://pair?h=…&p=…&f=…&c=…`
 public struct PairLink: Equatable, Sendable {

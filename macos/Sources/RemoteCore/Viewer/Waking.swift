@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 struct WakeClock: Sendable {
     var now: @Sendable () -> Double, sleep: @Sendable (Double) async -> Void
@@ -86,9 +87,11 @@ struct WakeClock: Sendable {
     /// Awake is what shows the right certificate. Nothing is sent to it.
     private func wait(for c: Computer) async -> State {
         let i = begin("Waiting for \(c.name) to answer, for up to \(Int(timing.wake)) seconds…"), end = clock.now() + timing.wake
+        let called = OSAllocatedUnfairLock<Double?>(initialState: nil)
         while !Task.isCancelled, clock.now() < end {
+            let isDue = called.withLock { $0 }.map { clock.now() - $0 >= timing.wakeAway } ?? true
             do {
-                try await Channel.dial(c.address, pin: c.fingerprint, timeout: min(timing.connect, end - clock.now())).channel.cancel()
+                try await Channel.reach(c.address, isDue ? c.anywhere : nil, pin: c.fingerprint, timeout: min(timing.connect, end - clock.now()), timing: timing) { [clock] in called.withLock { $0 = clock.now() } }.channel.cancel()
                 finish(i, .done, "\(c.name) is awake.")
                 return .awake
             } catch let p as Problem where [.otherCertificate, .localNetworkRefused].contains(p) {
