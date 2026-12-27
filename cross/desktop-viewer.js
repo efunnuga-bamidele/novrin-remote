@@ -1,4 +1,5 @@
-// The Windows and Linux viewer against a host: node desktop-viewer.js LINK. Ends with 0 when all went well.
+// The Windows and Linux viewer against a host: node desktop-viewer.js LINK, or a code of 16 characters with NOVRIN_RELAY=ws://127.0.0.1:PORT:
+// then only through that meeting point. Ends with 0 when all went well.
 "use strict";
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -7,10 +8,11 @@ const { temporary, until } = require(path.join(desktop, "test/helpers"));
 const { Viewer } = require(path.join(desktop, "src/viewer"));
 
 const safeStorage = { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => "gnome_libsecret", encryptString: (text) => Buffer.from([...text].reverse().join("")), decryptString: (data) => [...data.toString()].reverse().join("") };
+const relay = process.env.NOVRIN_RELAY, given = process.argv[2];
 (async () => {
-  const viewer = new Viewer({ folder: temporary(), safeStorage, name: "Desk PC", platform: "win32", interfaces: {}, wake: async () => 0 });
-  const id = await viewer.pair({ link: process.argv[2] }), [computer] = viewer.computers(), session = viewer.connect(id, { view: {}, maxSide: 800 }), pictures = [], texts = [];
-  console.log(`paired with ${computer.name} (${computer.system})`);
+  const viewer = new Viewer({ folder: temporary(), safeStorage, name: "Desk PC", platform: "win32", interfaces: {}, wake: async () => 0, ...(relay && { meeting: { relay, key: "" } }) });
+  const id = await viewer.pair(/^novrinremote:/i.test(given) ? { link: given } : { address: "", code: given }), [computer] = viewer.computers(), session = viewer.connect(id, { view: {}, maxSide: 800 }), pictures = [], texts = [];
+  console.log(`paired with ${computer.name} (${computer.system}), ${computer.address}`);
   session.on("picture", (one) => { pictures.push(one); session.drawn(one.id); });
   session.on("clipboard", (one) => texts.push(one));
   await until(() => session.state().status === "open", "it is open", 8000);
