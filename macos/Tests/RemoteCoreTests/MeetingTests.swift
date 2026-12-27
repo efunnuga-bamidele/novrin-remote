@@ -319,6 +319,24 @@ private extension NWConnection {
         let relay = try await FakeRelay(to: nil, joins: true)
         try await wholeWay(relay.relay, looksAtRooms: false)
     }
+    /// On again while the goodbye is still on its way: the new lines are not cut with the old ones.
+    @Test func offAndOnAgainAtOnce() async throws {
+        let relay = try await FakeRelay(to: nil, joins: true), r = try await Rig()
+        await r.host.use(MeetingPoint(typed: relay.relay))
+        try await r.host.set(anywhere: true)
+        // it never hangs up, so saying goodbye takes its full second
+        let (stubborn, _) = try await r.session(try await r.paired().token), over = OSAllocatedUnfairLock(initialState: false)
+        let off = Task { try await r.host.turnOff(); over.withLock { $0 = true } }
+        #expect(await until { await r.host.status.port == nil })
+        try await r.host.turnOn()
+        #expect(!over.withLock { $0 })
+        try await off.value
+        stubborn.cancel()
+        #expect(await until { await r.host.status.meeting == .waiting })
+        let all = try mine(relay.relay) { $0.meet = 3 }, code = try await r.host.newCode()
+        #expect(try await all.pair(address: "", code: code.shown).fingerprint == r.fingerprint)
+        await r.host.stop()
+    }
     private func wholeWay(_ relay: String, looksAtRooms: Bool) async throws {
         let r = try await Rig { $0.meetAgain = [0.2] }
         r.screen.s.withLock { $0.real = true }
@@ -358,17 +376,6 @@ private extension NWConnection {
         try await r.host.turnOff()
         #expect(await until(2) { if case .ended(let w) = s.state { w.contains("turned off") } else { false } })
         #expect(await all.look(id) == .notReached)
-        // on again while the goodbye is still on its way: the new lines are not cut with the old ones
-        try await r.host.turnOn()
-        #expect(await until { await r.host.status.meeting == .waiting })
-        s = await open()
-        let off = Task { try await r.host.turnOff() }
-        #expect(await until { await r.host.status.port == nil })
-        try await r.host.turnOn()
-        try await off.value
-        #expect(await until { await r.host.status.meeting == .waiting })
-        s = await open()
-        await s.close()
         await r.host.stop()
     }
 }
