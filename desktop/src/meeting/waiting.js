@@ -5,7 +5,7 @@ const net = require("node:net");
 const { roomOf } = require("./address");
 const { join, joined, LOCAL } = require("./join");
 
-const TIMES = { ping: 30_000, dead: 75_000, answer: 10_000, rests: [1000, 2000, 5000, 15_000, 30_000, 60_000], farewell: 200 };
+const TIMES = { ping: 30_000, dead: 75_000, answer: 20_000, rests: [1000, 2000, 5000, 15_000, 30_000, 60_000], farewell: 200 };
 const LINES = 8, UNJOINED = 3, CALLS = 30, MINUTE = 60_000, REFUSED = 4002, REPLACED = 4004;
 /** How long to rest before try number `tries`, give or take a fifth, so that not all computers come back at the same moment. */
 const restOf = (tries, rests = TIMES.rests, chance = Math.random()) => rests[Math.min(tries, rests.length - 1)] * (0.8 + 0.4 * chance);

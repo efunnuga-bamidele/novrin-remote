@@ -9,7 +9,7 @@ const { LONG, hostProof, isName, isToken, normaliseCode, same, sha256, viewerPro
 const { normaliseMac } = require("../protocol/wake");
 const { Trouble, WORDS } = require("../trouble");
 
-const LIMIT = 10_000, HEAD = 1500, SYSTEMS = ["mac", "windows", "linux", "waker"];
+const LIMIT = 10_000, FAR = 25_000, HEAD = 1500, SYSTEMS = ["mac", "windows", "linux", "waker"];
 const NO_WAY = ["ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "ENETDOWN", "EADDRNOTAVAIL"], REFUSED = ["ECONNREFUSED", "ECONNRESET", "EPIPE"];
 const kindOf = ({ code = "" }) => (NO_WAY.includes(code) ? "no_way" : REFUSED.includes(code) ? "refused" : code === "EPROTO" || code.startsWith("ERR_SSL") ? "strange" : "unreachable");
 
@@ -37,8 +37,8 @@ const dial = ({ host, port, fingerprint = null }, { limit = LIMIT, times, signal
   });
 });
 
-/** Through the meeting point: the same certificate, looked at in the same way. */
-async function dialFar({ anywhere, fingerprint }, { limit = LIMIT, ...options }) {
+/** Through the meeting point: the same certificate, looked at in the same way. It has more time (`far`), as lines from far away can be slow. */
+async function dialFar({ anywhere, fingerprint }, { limit: _, far: limit = FAR, ...options }) {
   const end = Date.now() + limit, way = await callRoom(anywhere, { limit, signal: options.signal });
   try { return await dial({ host: LOCAL, port: way.port, fingerprint }, { ...options, limit: Math.max(1, end - Date.now()) }); } catch (error) { way.close(); throw error; }
 }

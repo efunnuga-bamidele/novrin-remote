@@ -13,7 +13,8 @@ public struct Timing: Sendable {
     /// The pauses before listening is tried again; the last one repeats.
     var listenAgain = [1.0, 2, 5, 15, 30]
     /// The meeting point: how long joining may take, how often to say something, when it counts as gone, the pauses before calling again, and how long the address at home is tried alone.
-    var meet = 10.0, meetPing = 30.0, meetDead = 75.0, meetAgain = [1.0, 2, 5, 15, 30, 60], homeFirst = 1.5
+    /// `far`: how long the certificate may take through the meeting point; lines from far away can be slow.
+    var far = 15.0, meet = 20.0, meetPing = 30.0, meetDead = 75.0, meetAgain = [1.0, 2, 5, 15, 30, 60], homeFirst = 1.5
     /// It is not asked all the time: how long the list, and waking, leave it alone after each call for the same computer.
     /// `callAgain`: the same for a line that broke and is tried again.
     var lookAway = 60.0, wakeAway = 10.0, callAgain = 3.0

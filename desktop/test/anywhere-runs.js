@@ -109,14 +109,14 @@ const runs = {
     t.after(() => { web.close(); mute.close(); });
     await until(() => web.address() && mute.address(), "ports");
     assert.ok(await took(viewerFor(t, { relay: `ws://127.0.0.1:${web.address().port}` }).pair(how), { kind: "meeting" }) < 1000);
-    const slow = await took(viewerFor(t, { relay: `ws://127.0.0.1:${mute.address().port}` }, { times: { limit: 600 } }).pair(how), { kind: "meeting" });
+    const slow = await took(viewerFor(t, { relay: `ws://127.0.0.1:${mute.address().port}` }, { times: { limit: 600, far: 600 } }).pair(how), { kind: "meeting" });
     assert.ok(slow >= 590 && slow < 1500, `${slow}`);
     assert.ok(await took(viewerFor(t, { relay }).pair(how), { kind: "absent", message: ABSENT }) < 1000);
     const secret = codeSecret(CODE), silent = new WebSocket(`${relay}/v1/wait/${roomOf(secret)}`); // hears the call and does not take it
     t.after(() => silent.close());
     silent.onopen = () => silent.send(JSON.stringify({ t: "wait", secret }));
     await new Promise((done) => { silent.onmessage = done; });
-    const late = await took(viewerFor(t, { relay }, { times: { limit: 600 } }).pair(how), { kind: "absent" });
+    const late = await took(viewerFor(t, { relay }, { times: { limit: 600, far: 600 } }).pair(how), { kind: "absent" });
     assert.ok(late >= 590 && late < 1500, `${late}`);
     await assert.rejects(viewerFor(t, { relay }).pair({ address: "", code: "ABCDE12345" }), { kind: "short_code" });
     await assert.rejects(viewerFor(t, { relay: null }).pair(how), { kind: "no_meeting" });

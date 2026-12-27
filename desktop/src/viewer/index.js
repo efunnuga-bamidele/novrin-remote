@@ -44,7 +44,7 @@ class Viewer extends EventEmitter {
   }
   /** { link }, or { address, code }; with an empty address the code alone, through the meeting point. Gives the id. */
   async pair(how) {
-    const { name, kind, times, meeting } = this.#options, found = await pair(how, { name, kind, relay: meeting.relay, limit: times.limit }), id = this.#store.add(found);
+    const { name, kind, times, meeting } = this.#options, found = await pair(how, { name, kind, relay: meeting.relay, limit: times.limit, far: times.far }), id = this.#store.add(found);
     this.#session.get(id)?.end();
     this.#set(id, "ready", true);
     return id;

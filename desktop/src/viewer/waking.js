@@ -53,7 +53,7 @@ class Waking extends EventEmitter {
       if (left <= 0) break;
       if (this.#sent) this.#tell("waiting", last === "refused" ? `${name} is on, but Novrin Remote does not answer there yet…` : `Waiting for ${name} to answer…`, Math.ceil(left / 1000));
       try {
-        (await reach(computer, { limit: Math.min(times.try, left), signal, visit })).line.cut();
+        (await reach(computer, { limit: Math.min(times.try, left), far: Math.min(times.far, left), signal, visit })).line.cut();
         const words = `${name} is awake.`;
         this.#tell("awake", words);
         return { awake: true, reason: null, words };

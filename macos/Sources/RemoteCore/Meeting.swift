@@ -208,11 +208,11 @@ extension Channel {
         let s = Socket(a.relay, "call/\(a.room)")
         return try await withTaskCancellationHandler {
             do {
-                do { try await s.opened(within: min(timing.meet, timeout)) } catch { throw s.wasThere ? Problem.notReached : .meetingAway }
+                do { try await s.opened(within: timing.meet) } catch { throw s.wasThere ? Problem.notReached : .meetingAway }
                 let door = try await Door(to: s)
                 defer { door.close() }
                 guard let here = Address(host: "127.0.0.1", port: door.port) else { throw Problem.notReached }
-                return try await dial(here, pin: pin, timeout: timeout, reader: reader)
+                return try await dial(here, pin: pin, timeout: max(timeout, timing.far), reader: reader)
             } catch { s.close(); try Task.checkCancellation(); throw error }
         } onCancel: { s.close() }
     }

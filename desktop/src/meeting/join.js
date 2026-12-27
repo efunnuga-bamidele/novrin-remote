@@ -3,12 +3,12 @@
 const net = require("node:net");
 const { Trouble } = require("../trouble");
 
-const LOCAL = "127.0.0.1", PIECE = 65_536, WAITS = 1024 * 1024, HELD = 16 * 1024 * 1024, LOOK = 5, GATHER = 10, FAREWELL = 1500;
+const LOCAL = "127.0.0.1", PIECE = 65_536, WAITS = 1024 * 1024, HELD = 40 * 1024 * 1024, LOOK = 5, GATHER = 10, FAREWELL = 1500;
 const OPEN = 1; // WebSocket.OPEN
 
 /**
  * Passes bytes both ways until one side ends. While more than 1 MB waits for the meeting point nothing is read here.
- * A WebSocket cannot be told to wait: when more than the largest picture lies here unread, the line is cut.
+ * A WebSocket cannot be told to wait: when more than two of the largest pictures lie here unread, the line is cut.
  * The meeting point counts messages, so what the line says is gathered: for 10 ms after its first bytes, or until a message is full.
  * `early`: what the other side said before there was a line, see keep().
  * Gives { end(ms) }: ends it at once, or after `ms`, so that a last word gets through. `over()` is called once.

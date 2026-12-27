@@ -3,7 +3,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 const CLOSE = { ended: 4000, nobody: 4001, refused: 4002, busy: 4003, replaced: 4004, broken: 4005 };
-const MOST = { text: 1024, bytes: 65_536, unanswered: 3, lines: 8, answer: 10_000 };
+const MOST = { text: 1024, bytes: 65_536, unanswered: 3, lines: 8, answer: 20_000 };
 const PATH = /^\/v1\/(?:(wait|call)\/([0-9a-f]{64})|(answer)\/([0-9a-f]{64})\/([0-9a-f]{32}))$/;
 
 const hex = (bytes) => [...new Uint8Array(bytes)].map((one) => one.toString(16).padStart(2, "0")).join("");

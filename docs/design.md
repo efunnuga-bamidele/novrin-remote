@@ -121,8 +121,8 @@ Everything else about codes stays the same, and it also works at home by address
 **Calls**, all to `<relay>/v1/...`, WebSocket. Texts are JSON of at most 1 KB, bytes are binary messages of at most 64 KB.
 - `wait/<room>` (host): first message `{"t":"wait","secret":"...","key":"..."}` (`key` only when the meeting point wants one). Answer `{"t":"waiting"}`. Then `{"t":"call","line":"<32 hex>"}` for every caller.
   A second one with the right secret takes the place of the first. The host sends the text `ping` every 30 s and gets `pong`; none for 75 s, or the end of the line: it calls again after 1, 2, 5, 15, 30, 60 s (the last repeats; +-20 %).
-- `answer/<room>/<line>` (host): takes that call, within 10 s.
-- `call/<room>` (viewer): waits at most 10 s for `{"t":"open"}`. Both sides get it when they are joined; before it nothing may be sent. From then on only binary messages, passed on as they are.
+- `answer/<room>/<line>` (host): takes that call, within 20 s.
+- `call/<room>` (viewer): waits at most 20 s for `{"t":"open"}`, and 25 s in all for the certificate (lines far away can be slow; at home it stays 8 to 10 s). Both sides get it when they are joined; before it nothing may be sent. From then on only binary messages, passed on as they are.
 - When one side ends, the other is ended too. The other side first gets the text `{"t":"ended"}`, because the end itself can take ten seconds to arrive; any text after `open` ends the line. Closing codes: 4001 nobody waits there, 4002 not allowed (wrong secret or key), 4003 too many callers, 4004 replaced, 4000 the other side ended, 4005 broken rules.
 A host takes at most 3 calls that are not joined yet, 8 lines at once, and 30 calls a minute in one room; what goes beyond gets no answer.
 
