@@ -10,16 +10,18 @@ const net = require("node:net");
 const path = require("node:path");
 const { Duplex } = require("node:stream");
 const { test } = require("node:test");
-const { anywhereOf, codeSecret, openMeeting, parseRelay, roomOf } = require("../src/meeting/address");
+const { anywhereOf, codeSecret, deviceSecret, openMeeting, parseRelay, roomOf } = require("../src/meeting/address");
 const { callRoom, join, HELD, PIECE, WAITS } = require("../src/meeting/join");
 const { restOf, Waiting } = require("../src/meeting/waiting");
-const { newCode, normaliseCode, showCode, viewerProof } = require("../src/protocol");
-const { alone, away, openSession, own, runs, viewerFor } = require("./anywhere-runs");
+const { newCode, newToken, normaliseCode, sha256, showCode, viewerProof } = require("../src/protocol");
+const { alone, away, openSession, own, runs, secretOf, viewerFor } = require("./anywhere-runs");
 const { dial, fakeHost, hello, newDevice, temporary, until, wait } = require("./helpers");
 
 test("the vector for room and secret, and codes of 10 and 16 characters", () => {
   const secret = codeSecret("ABCDEFGHJKMNPQRS");
   assert.deepEqual([secret, roomOf(secret)], ["beu5hQ9gtUOga_GK4oVbOg4SJdyRut2nktEdamymSbI", "f157a6272faad42d1c3a7eb27045455f759662f71898c69ebb9c3ce2aaf0612c"]);
+  const its = deviceSecret(secret, "device-1");
+  assert.deepEqual([its, roomOf(its)], ["iWq3eG-di0KNbsglKUARJg0rGjvINoEXRDQuwD7TiIE", "eebe2d6eb9c09f8cc48d4b01a9d2a3443dbe7b6543acbde8cb21ccea72d98262"]);
   assert.deepEqual([showCode("ABCDEFGHJKMNPQRS"), showCode("ABCDE12345"), newCode().length, newCode(16).length], ["ABCD-EFGH-JKMN-PQRS", "ABCDE-12345", 10, 16]);
   assert.deepEqual([normaliseCode("abcd-efgh jkmn-pqrs"), normaliseCode("ABCDE12345AB")], ["ABCDEFGHJKMNPQRS", null]);
 });
@@ -139,8 +141,8 @@ async function doorAt(t, to) {
   return { port: door.address().port, shut };
 }
 test("first home, then the meeting point: after 1.5 seconds, or at once when home fails; what wins ends the other", async (t) => {
-  const relay = await own(t), { fake, meeting } = await away(t, relay.url), { reach } = require("../src/viewer/connection");
-  const { secret } = JSON.parse(fs.readFileSync(path.join(fake.folder, "room.json"), "utf8")), anywhere = { relay: meeting.relay, room: roomOf(secret) }, target = { host: "127.0.0.1", port: fake.port, fingerprint: fake.fingerprint, anywhere };
+  const relay = await own(t), { fake, meeting, code } = await away(t, relay.url), { reach } = require("../src/viewer/connection");
+  const anywhere = { relay: meeting.relay, room: roomOf(codeSecret(code)) }, target = { host: "127.0.0.1", port: fake.port, fingerprint: fake.fingerprint, anywhere };
   const timed = async (change) => { const before = callsOf(relay).length, begun = Date.now(); (await reach({ ...target, ...change })).line.cut(); return callsOf(relay).slice(before).map((one) => one.at - begun); };
   assert.deepEqual(await timed({}), []);
   await wait(1700);
@@ -196,7 +198,42 @@ test("files from before: the list and the host load, and nothing dials out", asy
   assert.deepEqual([host.host.state().devices.length, host.host.state().anywhere, id.length > 0], [devices, { on: false, state: null, words: null }, true]);
 });
 
+test("a host without devices is on and waits nowhere; of many devices the 16 seen last have a room, and one that comes back gets its own", async (t) => {
+  const relay = await own(t), meeting = { relay: relay.url, key: "" }, rooms = () => relay.calls.filter((one) => one.path.startsWith("/v1/wait/")).map((one) => one.path.slice(9)), { host } = await fakeHost(t, { meeting });
+  host.setAnywhere(true);
+  assert.deepEqual([host.state().anywhere.state, host.state().anywhere.words.slice(0, 3), rooms()], ["waiting", "On.", []]);
+  const tokens = Array.from({ length: 18 }, newToken), folder = temporary(), devices = tokens.map((token, i) => ({ id: `d${i}`, name: `d${i}`, kind: "linux", rights: ["see"], hash: sha256(token), paired: 100 + i, seen: i === 0 ? 1000 : null }));
+  fs.writeFileSync(path.join(folder, "host.json"), JSON.stringify({ version: 1, on: true, anywhere: true, devices, cards: [] }));
+  const many = await fakeHost(t, { meeting, folder }), roomsOf = (ids) => ids.map((i) => roomOf(secretOf(many, `d${i}`))).sort();
+  await until(() => many.host.state().anywhere.state === "waiting", "all wait");
+  assert.deepEqual(rooms().sort(), roomsOf([0, ...Array.from({ length: 15 }, (_, i) => i + 3)]));
+  const line = await hello(t, many, tokens[1]);
+  assert.deepEqual([line.got[0].t, line.got[0].anywhere], ["welcome", { relay: relay.url, room: roomsOf([1])[0] }]);
+  await until(() => rooms().length === 17, "its room too");
+  assert.equal(rooms().at(-1), roomsOf([1])[0]);
+});
+
 /* ---------------- the host in its room, with a clock of our own ---------------- */
+
+test("the host answers at most 30 calls a minute in one room; the others do not feel it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+  const sockets = [], real = globalThis.WebSocket;
+  globalThis.WebSocket = class { readyState = 1; constructor(url) { this.url = url; sockets.push(this); } send() {} close() {} };
+  const waiting = new Waiting(), secrets = [codeSecret("A"), codeSecret("B")], answers = () => sockets.filter((one) => one.url.includes("/v1/answer/"));
+  t.after(() => { waiting.close(); globalThis.WebSocket = real; });
+  waiting.wait({ relay: "wss://a.example", key: "", port: 1 }, secrets);
+  const [one, other] = [...sockets], call = async (room, times) => {
+    const before = answers().length;
+    for (let i = 0; i < times; i++) { room.onmessage({ data: JSON.stringify({ t: "call", line: "0".repeat(32) }) }); answers().at(-1).onclose?.({ code: 4001 }); await new Promise(setImmediate); }
+    return answers().length - before;
+  };
+  for (const room of [one, other]) room.onmessage({ data: '{"t":"waiting"}' });
+  assert.deepEqual([await call(one, 20), await call(one, 20), await call(other, 5)], [20, 10, 5]);
+  t.mock.timers.tick(59_000);
+  assert.equal(await call(one, 3), 0);
+  t.mock.timers.tick(1000);
+  assert.equal(await call(one, 40), 30);
+});
 
 test("the host says ping every 30 seconds, gives up after 75 without an answer, and rests longer each time", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });

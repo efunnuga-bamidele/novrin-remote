@@ -7,7 +7,7 @@ const { allowed, openBook } = require("./book");
 const { createDoor } = require("./door");
 const { createPairing } = require("./pairing");
 const { Session, publicScreen } = require("./session");
-const { codeSecret, openSecret, roomOf } = require("../meeting/address");
+const { codeSecret, deviceSecret, openSecret, roomOf } = require("../meeting/address");
 const { Waiting } = require("../meeting/waiting");
 const { PORT, makeLink } = require("../protocol/links");
 const { ownAddresses, ownMacs } = require("../protocol/networks");
@@ -15,7 +15,7 @@ const { LONG, hostProof, isName } = require("../protocol/proofs");
 const { normaliseMac, sendWake } = require("../protocol/wake");
 const { Trouble } = require("../trouble");
 
-const KINDS = ["mac", "windows", "linux", "android"], WAKE_LINES = 8;
+const KINDS = ["mac", "windows", "linux", "android"], WAKE_LINES = 8, ROOMS = 16, JOINING = 2000;
 const ANYWHERE = {
   calling: "Calling the meeting point…", waiting: "On. Your paired devices can reach this computer from any place.",
   lost: new Trouble("meeting").message, refused: new Trouble("locked_out").message,
@@ -101,6 +101,8 @@ class Host extends EventEmitter {
     if (this.#session?.device.id === id) this.#session.end("removed");
     for (const line of this.#wakes) if (line.device === id) line.end({ t: "bye", why: "removed" });
     this.#book.remove(id);
+    if (this.#secret) this.#waiting.leave(deviceSecret(this.#secret, id));
+    this.#meet(); // another one may have its place
     this.emit("change");
   }
   forgetCard(mac) { this.#load(); this.#book.forgetCard(mac); this.emit("change"); }
@@ -113,20 +115,21 @@ class Host extends EventEmitter {
   #keepSecret() {
     try { this.#secret ??= openSecret(path.join(this.#options.folder, "room.json")); } catch (cause) { throw new Trouble("files", "The room for the meeting point could not be saved. Is the disk full, or the folder of this app locked?", { cause }); }
   }
-  /** Waits in the rooms that belong to the state of things: the one of this computer, and the one of the code while it is shown. */
+  /** Waits in the rooms that belong to the state of things: those of the devices seen last, and the one of the code while it is shown. */
   #meet() {
     clearTimeout(this.#expiry);
     const { meeting: { relay, key }, now } = this.#options, code = this.#door && this.#pairing.current();
     if (code) this.#expiry = setTimeout(() => { this.#meet(); this.emit("change"); }, Math.max(0, code.expires - now()) + 50).unref();
     if (!this.#door || !this.#book.anywhere || !relay || !this.#secret) return this.#waiting.close();
-    this.#waiting.wait({ relay, key, port: this.#port }, [this.#secret, ...(code?.code.length === LONG ? [codeSecret(code.code)] : [])]);
+    const last = ({ seen, paired }) => seen ?? paired, devices = this.#book.devices().sort((a, b) => last(b) - last(a)).slice(0, ROOMS);
+    this.#waiting.wait({ relay, key, port: this.#port }, [...devices.map(({ id }) => deviceSecret(this.#secret, id)), ...(code?.code.length === LONG ? [codeSecret(code.code)] : [])]);
   }
   #anywhere() {
-    const on = this.#book?.anywhere === true, state = this.#waiting.state(this.#secret);
+    const on = this.#book?.anywhere === true, state = this.#waiting.state();
     return { on, state, words: state && ANYWHERE[state] };
   }
-  /** What paired devices keep of it. */
-  #told() { const { relay } = this.#options.meeting; return this.#book.anywhere && relay && this.#secret ? { relay, room: roomOf(this.#secret) } : null; }
+  /** What this paired device keeps of it. */
+  #told(id) { const { relay } = this.#options.meeting; return this.#book.anywhere && relay && this.#secret ? { relay, room: roomOf(deviceSecret(this.#secret, id)) } : null; }
 
   #turn(what) { const done = this.#turning.then(what); this.#turning = done.catch(() => {}); return done.finally(() => this.emit("change")); }
   /** What is kept, and the certificate. A file that cannot be read now is not a missing one: nothing new is made in its place. */
@@ -203,11 +206,14 @@ class Host extends EventEmitter {
     let code;
     try { code = this.#pairing.use(name, proof); } finally { this.#meet(); this.emit("change"); }
     const { id, token } = this.#book.add({ name, kind }), { fingerprint } = this.#identity;
-    line.end({ t: "paired", token, device_id: id, ...this.#self(), proof: hostProof({ code, fingerprint, token }) });
+    this.#meet();
+    const tell = () => line.end({ t: "paired", token, device_id: id, ...this.#self(id), proof: hostProof({ code, fingerprint, token }) });
+    // Who came through the meeting point comes back that way, maybe at once: its room waits before it hears of it.
+    if (this.#waiting.has(line.port)) this.#waiting.settled(deviceSecret(this.#secret, id), JOINING).then(tell); else tell();
     this.emit("paired", { id, name, kind });
     this.emit("change");
   }
-  #self() { return { host_name: this.#options.name, system: this.#options.system, mac: ownMacs(this.#options.interfaces), anywhere: this.#told() }; }
+  #self(id) { return { host_name: this.#options.name, system: this.#options.system, mac: ownMacs(this.#options.interfaces), anywhere: this.#told(id) }; }
 
   #hello(line, hello) {
     const device = this.#book.byToken(hello.token);
@@ -224,6 +230,7 @@ class Host extends EventEmitter {
     session.on("trouble", (error) => this.emit("trouble", error));
     session.on("other", (message) => this.#wakeMessage(line, message));
     this.#ended = this.#book.connected(device, "session");
+    this.#meet(); // it is the one seen last now
     this.emit("change");
     // The sign comes first. Until it is on the screen this device hears nothing, sees nothing and moves nothing.
     // It may be over before that: then there is nobody to show, and a sign that came too late goes away again.
@@ -232,7 +239,7 @@ class Host extends EventEmitter {
       sink.start?.();
       session.begin();
       line.welcomed();
-      line.send({ t: "welcome", ...this.#self(), rights: [...device.rights], screens: source.screens().map(publicScreen), ...session.condition() });
+      line.send({ t: "welcome", ...this.#self(device.id), rights: [...device.rights], screens: source.screens().map(publicScreen), ...session.condition() });
       this.emit("change");
     }).catch((error) => { line.end({ t: "error", code: "internal", message: new Trouble("internal").message }); this.emit("trouble", error); });
   }
@@ -253,12 +260,13 @@ class Host extends EventEmitter {
   #helper(line, device) {
     if (this.#wakes.size >= WAKE_LINES) throw new Trouble("busy");
     const ended = this.#book.connected(device, "wake");
+    this.#meet();
     line.device = device.id;
     this.#wakes.add(line);
     line.on("close", () => { this.#wakes.delete(line); ended(); this.emit("change"); });
     line.on("message", (message) => { if (message.t === "bye") line.end(); else this.#wakeMessage(line, message); });
     line.welcomed();
-    line.send({ t: "welcome", ...this.#self(), rights: [], screens: [], state: "open" });
+    line.send({ t: "welcome", ...this.#self(device.id), rights: [], screens: [], state: "open" });
     this.emit("change");
   }
   #wakeMessage(line, message) {
