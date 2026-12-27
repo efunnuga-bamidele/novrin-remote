@@ -7,6 +7,7 @@ const path = require("node:path");
 const { createBridge, listen } = require("./bridge");
 const { Host } = require("./host");
 const { createLinks, createQuit, watchWindow } = require("./life");
+const { openMeeting } = require("./meeting/address");
 const { Sign } = require("./sign");
 const { createStart, BACKGROUND } = require("./start");
 const { systemParts } = require("./system");
@@ -124,13 +125,13 @@ function start({ hidden = false, parts = null, ask = systemAsk, folder = null } 
   const ready = app.whenReady().then(async () => {
     if (process.platform !== "darwin") Menu.setApplicationMenu(null);
     lockDown();
-    const { viewer: viewerParts, ...hostParts } = parts ?? systemParts(electron), kept = folder ?? app.getPath("userData"), name = computerName();
+    const { viewer: viewerParts, ...hostParts } = parts ?? systemParts(electron), kept = folder ?? app.getPath("userData"), name = computerName(), meeting = openMeeting(kept);
     const starter = createStart({ app });
     starter.prepare();
-    viewer = new Viewer({ folder: path.join(kept, "viewer"), safeStorage, name, ...viewerParts });
+    viewer = new Viewer({ folder: path.join(kept, "viewer"), safeStorage, name, meeting, ...viewerParts });
     sign = new Sign({ electron: { BrowserWindow, screen: electron.screen }, page: `${HOME}sign.html`, hidden, disconnect: () => host.disconnect() });
-    host = new Host({ folder: path.join(kept, "host"), name, sign, knownMacs: () => viewer.knownMacs(), ...hostParts });
-    bridge = createBridge({ host, viewer, start: starter, clipboard: hostParts.clipboard, send, quit: () => app.quit() });
+    host = new Host({ folder: path.join(kept, "host"), name, sign, meeting, knownMacs: () => viewer.knownMacs(), ...hostParts });
+    bridge = createBridge({ host, viewer, meeting, start: starter, clipboard: hostParts.clipboard, send, quit: () => app.quit() });
     leave = createQuit({ app, viewer, host });
     openLink = createLinks({ show, ask: (options) => ask(win, options), pair: async (link) => {
       const before = new Set(viewer.computers().map((one) => one.id)), answer = await bridge.answer("pair", [{ link }]);

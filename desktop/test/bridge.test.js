@@ -6,6 +6,7 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { ARGUMENTS, createBridge, listen } = require("../src/bridge");
 const { createLinks, createQuit, watchWindow } = require("../src/life");
+const { openMeeting } = require("../src/meeting/address");
 const { makeLink } = require("../src/protocol");
 const { Viewer } = require("../src/viewer");
 const { fakeHost, temporary, until, wait } = require("./helpers");
@@ -14,10 +15,10 @@ const safeStorage = { isEncryptionAvailable: () => true, getSelectedStorageBacke
 const START = { can: true, isOn: () => false, set() {} };
 /** A real host and viewer over 127.0.0.1 with the bridge between them; `ask` gives the data or throws the problem. */
 async function bridged(t) {
-  const fake = await fakeHost(t), events = [], board = { text: "from here", read() { return this.text; }, write(text) { this.text = text; } };
-  const viewer = new Viewer({ folder: temporary(t), safeStorage, name: "My laptop", platform: "win32", interfaces: {}, wake: async () => 0 });
+  const meeting = openMeeting(temporary(t)), fake = await fakeHost(t, { meeting }), events = [], board = { text: "from here", read() { return this.text; }, write(text) { this.text = text; } };
+  const viewer = new Viewer({ folder: temporary(t), safeStorage, name: "My laptop", platform: "win32", interfaces: {}, wake: async () => 0, meeting });
   t.after(() => viewer.close());
-  const bridge = createBridge({ host: fake.host, viewer, start: START, clipboard: board, send: (event) => events.push(event) });
+  const bridge = createBridge({ host: fake.host, viewer, meeting, start: START, clipboard: board, send: (event) => events.push(event) });
   const ask = async (name, ...args) => { const { data, problem } = await bridge.answer(name, args); if (problem) throw Object.assign(new Error(problem.message), problem); return data; };
   const { code } = await ask("startPairing"), id = await ask("pair", { address: `127.0.0.1:${fake.port}`, code });
   const session = () => bridge.state().session, open = async () => { const number = await ask("connect", id, { view: { maxSide: 800 } }); await until(() => session().status === "open", "open"); return number; };
@@ -45,7 +46,7 @@ test("the page can ask for exactly what the bridge checks", () => {
 
 test("every wrong kind of argument is refused before the engine sees it", async () => {
   const touched = [], engine = (name) => new Proxy({ on() {} }, { get: (own, key) => own[key] ?? ((...args) => { touched.push([name, key, args]); return Promise.resolve(); }) });
-  const bridge = createBridge({ host: engine("host"), viewer: engine("viewer"), start: engine("start"), clipboard: engine("clipboard"), send() {}, quit: () => touched.push("quit") });
+  const bridge = createBridge({ host: engine("host"), viewer: engine("viewer"), meeting: engine("meeting"), start: engine("start"), clipboard: engine("clipboard"), send() {}, quit: () => touched.push("quit") });
   const long = "x".repeat(101), odd = [null, 7, true, {}, [], "", long], wrong = {
     setRights: [["id"], ["id", "see"], ["id", ["root"]], ["id", ["see", 1]], ["id", ["see", "see", "see", "see"]], [["id"], ["see"]]],
     pair: [[], ["novrinremote://pair"], [null], [[]], [{}], [{ link: 1 }], [{ address: "a" }], [{ address: "a", code: 1 }], [{ link: "a", address: "a", code: "b" }], [{ link: "a", host: "b" }], [{ link: "x".repeat(1001) }]],
@@ -60,7 +61,7 @@ test("every wrong kind of argument is refused before the engine sees it", async 
     text: [[], [""], [5], ["x".repeat(10001)]],
     action: [[], ["shutdown"], [["lock"]], [null]],
     forgetCard: [[], ["aa:bb:cc:dd:ee:ff:00"], [1]],
-    setStart: [[], ["yes"], [1]],
+    setStart: [[], ["yes"], [1]], setAnywhere: [[], ["on"], [1], [null], [true, true]], setMeeting: [[], [1], [null], [{ relay: "a" }], ["a", "b"], ["x".repeat(1001)]],
     ...Object.fromEntries(["removeDevice", "forget", "check", "remember", "wake", "stopWake"].map((name) => [name, [[], ["a", "b"], ...odd.map((one) => [one])]])),
   };
   for (const name of Object.keys(ARGUMENTS)) if (ARGUMENTS[name].length === 0) wrong[name] = [[1], [undefined]];
@@ -104,6 +105,35 @@ test("a connected device could click in this window: it finds no code there and 
   await until(() => !fake.host.state().connected, "it is gone");
   await set("see", "control", "clipboard");
   assert.ok((await ask("startPairing")).code);
+});
+test("a connected device can neither turn on Connect from anywhere nor change the meeting point, but turning off works", async (t) => {
+  const { ask, fake, open, bridge } = await bridged(t), anywhere = () => fake.host.state().anywhere.on, first = "ws://127.0.0.1:9", refused = { kind: "connected" };
+  await assert.rejects(ask("setAnywhere", true), { kind: "no_meeting" });
+  await ask("setMeeting", first);
+  await open();
+  await assert.rejects(ask("setAnywhere", true), { ...refused, message: "My laptop is connected and could use this window too. Disconnect it first, then turn on “Connect from anywhere”." });
+  await assert.rejects(ask("setMeeting", "ws://127.0.0.1:10"), refused);
+  assert.deepEqual([anywhere(), bridge.state().meeting.relay], [false, first]);
+  await ask("disconnect");
+  await until(() => !fake.host.state().connected, "it is gone");
+  await ask("setAnywhere", true);
+  await open();
+  await assert.rejects(ask("setMeeting", "ws://127.0.0.1:10"), refused);
+  assert.equal(anywhere(), true);
+  await ask("setAnywhere", false);
+  assert.deepEqual([anywhere(), bridge.state().meeting.relay], [false, first]);
+});
+test("the key of the meeting point never appears in any state, event or answer for the page", async (t) => {
+  const { ask, bridge, events, all } = await bridged(t), said = [], tell = async (...what) => said.push(await bridge.answer(what[0], what.slice(1)));
+  await tell("setMeeting", "http://a.example#sesame");
+  await tell("setMeeting", "ws://127.0.0.1:9#sesame");
+  await tell("setAnywhere", true);
+  await tell("startPairing");
+  await until(() => all("state").at(-1)?.state.host.pairing, "the page hears it");
+  await tell("state");
+  assert.deepEqual((await ask("state")).meeting, { relay: "ws://127.0.0.1:9", key: true, builtIn: false });
+  assert.deepEqual([said[0].problem.kind, said[1].problem], ["relay", undefined]);
+  assert.ok(!JSON.stringify([said, events]).includes("sesame"));
 });
 test("the clipboard goes past the page, never through it", async (t) => {
   const { ask, fake, open, board, events, all } = await bridged(t);
@@ -192,7 +222,7 @@ test("a link only asks, one question at a time", async () => {
 });
 test("a port that is taken: words that name it, kept for a page that opens later", async (t) => {
   const first = await fakeHost(t), second = await fakeHost(t, { port: first.port, on: false }), viewer = new Viewer({ folder: temporary(t), safeStorage, name: "x", platform: "win32", interfaces: {} });
-  const bridge = createBridge({ host: second.host, viewer, start: START, clipboard: {}, send() {} }), { problem } = await bridge.answer("turnOn", []);
+  const bridge = createBridge({ host: second.host, viewer, meeting: openMeeting(temporary(t)), start: START, clipboard: {}, send() {} }), { problem } = await bridge.answer("turnOn", []);
   assert.equal(problem.kind, "port");
   assert.ok(problem.message.includes(`Port ${first.port} is already in use`) && problem.message.includes("already running"), problem.message);
   assert.deepEqual([bridge.state().host.on, bridge.state().host.problem], [false, problem.message]);

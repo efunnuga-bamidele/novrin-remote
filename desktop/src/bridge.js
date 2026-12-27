@@ -31,7 +31,7 @@ const VIEW = shape({ screen: maybe(id), maxSide: maybe(side), fps: maybe(whole(1
 const TYPED = text(1000, 0);
 const ARGUMENTS = {
   state: [],
-  turnOn: [], turnOff: [], startPairing: [], stopPairing: [], setRights: [id, list(among("see", "control", "clipboard"), 3)], removeDevice: [id], forgetCard: [text(17)], disconnect: [], giveClipboard: [],
+  turnOn: [], turnOff: [], startPairing: [], stopPairing: [], setRights: [id, list(among("see", "control", "clipboard"), 3)], removeDevice: [id], forgetCard: [text(17)], disconnect: [], giveClipboard: [], setAnywhere: [flag], setMeeting: [TYPED],
   pair: [either(shape({ link: TYPED }), shape({ address: TYPED, code: TYPED }))], rename: [id, TYPED], forget: [id], check: [id], checkAll: [], remember: [id], wake: [id], stopWake: [id],
   connect: [id, maybe(shape({ view: maybe(VIEW), maxSide: maybe(side) }))], view: [maybe(VIEW)], pause: [], drawn: [whole(1, Infinity), whole(0, Infinity), maybe(flag)], takeOver: [], end: [],
   move: [part, part], button: [among("left", "right", "middle"), flag, maybe(shape({ x: part, y: part, clicks: maybe(whole(1, 3)) }))], scroll: [number(-10000, 10000), number(-10000, 10000)],
@@ -42,13 +42,13 @@ const fits = (args, checks) => args.length <= checks.length && checks.every((che
 
 /* ---------------- the bridge ---------------- */
 
-/** `clipboard`: { read(), write(text) }; `send(event)` brings an event to the page; `quit()` ends the app. */
-function createBridge({ host, viewer, start, clipboard, send, quit = () => {} }) {
+/** `meeting`: the setting of meeting/address.js; `clipboard`: { read(), write(text) }; `send(event)` brings an event to the page; `quit()` ends the app. */
+function createBridge({ host, viewer, meeting, start, clipboard, send, quit = () => {} }) {
   let session = null, count = 0, away = false, resting = false, blurred = false, planned = false, hostProblem = null;
   const wakings = new Map();
 
   const state = () => ({
-    host: { ...host.state(), problem: hostProblem }, computers: viewer.computers(), notice: viewer.notice, session: session && { ...session.state(), number: count },
+    host: { ...host.state(), problem: hostProblem }, meeting: meeting.state(), computers: viewer.computers(), notice: viewer.notice, session: session && { ...session.state(), number: count },
     start: { can: start.can, on: start.isOn(), trouble: start.trouble ?? null },
   });
   /** Many changes in one go are one event. */
@@ -119,6 +119,13 @@ function createBridge({ host, viewer, start, clipboard, send, quit = () => {} })
       return host.setRights(device, rights);
     }, removeDevice: (device) => host.removeDevice(device), forgetCard: (mac) => host.forgetCard(mac),
     disconnect: () => host.disconnect(), giveClipboard: () => host.sendClipboard(),
+    setAnywhere: (on) => { if (on) alone("turn on “Connect from anywhere”"); return host.setAnywhere(on); },
+    setMeeting(typed) {
+      alone("change the meeting point");
+      try { meeting.set(typed); } catch (error) { throw error instanceof Trouble ? error : new Trouble("files", "The address could not be saved. Is the disk full, or the folder of this app locked?", { cause: error }); }
+      host.meetingChanged();
+      changed();
+    },
     pair: (how) => viewer.pair(how), rename: (computer, name) => viewer.rename(computer, name), forget: (computer) => viewer.forget(computer),
     check: (computer) => viewer.check(computer), checkAll: () => viewer.checkAll(), remember: (computer) => viewer.remember(computer),
     wake, stopWake: (computer) => { wakings.get(computer)?.stop(); },

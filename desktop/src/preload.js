@@ -2,7 +2,7 @@
 "use strict";
 const { contextBridge, ipcRenderer } = require("electron");
 
-const NAMES = ["state", "turnOn", "turnOff", "startPairing", "stopPairing", "setRights", "removeDevice", "forgetCard", "disconnect", "giveClipboard",
+const NAMES = ["state", "turnOn", "turnOff", "startPairing", "stopPairing", "setRights", "removeDevice", "forgetCard", "disconnect", "giveClipboard", "setAnywhere", "setMeeting",
   "pair", "rename", "forget", "check", "checkAll", "remember", "wake", "stopWake",
   "connect", "view", "pause", "drawn", "takeOver", "end", "move", "button", "scroll", "key", "text", "releaseAll", "action", "sendClipboard", "getClipboard", "setStart", "quit"];
 contextBridge.exposeInMainWorld("novrinRemote", {
