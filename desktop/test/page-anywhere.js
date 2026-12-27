@@ -32,6 +32,13 @@ finish(async () => {
   await until(() => there("[data-do=connect]"), "the computer is in the list");
   assert.match(await page("document.querySelector('.cards .small').textContent"), /^From anywhere/);
 
+  // Who only looks at others changes it in the settings; the field never holds what is set.
+  await click("nav a[href='#settings']"); await click("[data-do=changeMeeting]");
+  assert.deepEqual(await page("[document.activeElement.id, document.querySelector('#relay').value]"), ["relay", ""]);
+  await type("#relay", `${relay.url}/second`); await click("#meeting .strong");
+  await until(() => page("/\\/second$/.test(document.querySelector('[data-key=met] .small')?.textContent) && document.activeElement.dataset.do === 'changeMeeting'"), "the new address is shown");
+  await click("nav a[href='#computers']");
+
   // Without a meeting point the form asks for one, and only when it is needed.
   const none = { ...await page("window.novrinRemote.state()").then(({ data }) => data), meeting: { relay: null, key: false, builtIn: false } };
   win.webContents.send("remote-event", { event: "state", state: none });

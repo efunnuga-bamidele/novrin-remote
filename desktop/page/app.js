@@ -41,16 +41,20 @@ function computerCard(one) {
 const relayField = () => h("div", { class: "field", "data-key": "relay" }, h("label", { for: "relay" }, "Address of the meeting point"),
   h("input", { id: "relay", autocomplete: "off", spellcheck: "false", placeholder: "wss://name", "aria-describedby": "relay-note" }),
   h("span", { class: "small", id: "relay-note" }, "From whoever runs it. If it wants a key, type it behind the address: name#key"));
-function anywhereCard({ anywhere }) {
+/** The address of the meeting point, or the field for it. On This computer beside the switch, and in the settings for those who only look at others. */
+function meetingSetting() {
   const { relay, key } = state.meeting;
+  return !relay || changing
+    ? h("form", { class: "stack", id: "meeting", "data-key": "meeting" }, relayField(), row(h("button", { class: "chip strong" }, wanting ? "Save and turn on" : "Save"), changing && chip("noMeeting", "Cancel")))
+    : h("div", { class: "row", "data-key": "met" }, h("p", { class: "small" }, `Meeting point: ${relay}${key ? " (with a key)" : ""}`), chip("changeMeeting", "Change…", { "aria-label": "Change the meeting point…" }));
+}
+function anywhereCard({ anywhere }) {
   return h("div", { class: "card stack", "data-key": "anywhere" },
     h("div", { class: "row" },
       h("label", { for: "anywhere" }, "Connect from anywhere", h("span", { class: "small" }, anywhere.on ? "" : "Off until you turn it on. Then a paired device can reach this computer from any place. ", "Everything goes through a meeting point, which sees neither your screen nor your keys.")),
       h("input", { type: "checkbox", class: "switch", role: "switch", id: "anywhere", checked: anywhere.on })),
     h("p", { role: "status", hidden: !anywhere.words }, anywhere.words),
-    !relay || changing
-      ? h("form", { class: "stack", id: "meeting", "data-key": "meeting" }, relayField(), row(h("button", { class: "chip strong" }, wanting ? "Save and turn on" : "Save"), changing && chip("noMeeting", "Cancel")))
-      : h("div", { class: "row", "data-key": "met" }, h("p", { class: "small" }, `Meeting point: ${relay}${key ? " (with a key)" : ""}`), chip("changeMeeting", "Change…", { "aria-label": "Change the meeting point…" })));
+    meetingSetting());
 }
 /** A long code without an address goes through the meeting point, so its address is needed. */
 const needsMeeting = () => !state.meeting.relay && $("address")?.value.trim() === "" && $("code").value.replace(/[\s-]/g, "").length === 16;
@@ -99,6 +103,8 @@ const pages = {
     h("div", { class: "group" }, h("div", { class: "card" }, h("div", { class: "row" },
       h("label", { for: "start" }, "Start with this computer", h("span", { class: "small" }, state.start.trouble ?? (state.start.can ? "So your devices reach it after a restart, once you have signed in." : "Not possible with the way this app was started."))),
       h("input", { type: "checkbox", class: "switch", role: "switch", id: "start", checked: state.start.on, disabled: !state.start.can })))),
+    h("section", { class: "group" }, h("h2", null, "From anywhere"), h("div", { class: "card stack" },
+      h("p", { class: "small" }, "Only needed to reach a computer that is not in your home network or VPN."), meetingSetting())),
     h("section", { class: "group" }, h("h2", null, "About"), h("div", { class: "card stack" },
       h("p", null, "Novrin Remote connects your own devices directly, at home or through your VPN. Only with “Connect from anywhere” it can go through a meeting point, which sees neither screen nor keys. There is no account, and a session is always encrypted."),
       h("p", null, "While somebody sees this computer, a bar on every screen says who, with a button that ends it."),
@@ -180,7 +186,7 @@ document.addEventListener("submit", async (event) => {
     if (on) await call("setAnywhere", true);
     state = await call("state") ?? state; // the answer comes before the event
     render();
-    $("anywhere")?.focus(); // the field that had the focus is gone
+    ($("anywhere") ?? $("main").querySelector("[data-do=changeMeeting]"))?.focus(); // the field that had the focus is gone
     return;
   }
   if (event.target.id !== "add") return;
